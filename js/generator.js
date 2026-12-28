@@ -1,0 +1,130 @@
+// 隨機出題：抽子力 → 隨機擺子 → 過濾不合法或太無聊的局面 → Stockfish 確認。
+import { Chess } from '../vendor/chess.js';
+import { analyzeMoves } from './evaluate.js';
+
+const VALUE = { P: 1, N: 3, B: 3, R: 5, Q: 9 };
+const MIXED = [
+  ['R', 'B'], ['R', 'N'], ['R', 'BN'], ['Q', 'R'], ['Q', 'RB'], ['Q', 'RN'], ['Q', 'RR'],
+  ['RB', 'R'], ['RN', 'R'], ['BB', 'N'], ['BN', 'B'], ['BB', 'R'], ['BN', 'R'],
+  ['R', ''], ['Q', ''], ['B', ''], ['N', ''],
+];
+const MATES = ['Q', 'R', 'BB', 'BN'];
+const COUNTS = { small: [3, 5], medium: [6, 7], large: [8, 12] };
+// 能保住結果的走法佔合法走法的比例
+const TOLERANCE = { any: [0, 0.95], easy: [0.5, 0.95], medium: [0.2, 0.5], hard: [0, 0.2] };
+
+const rnd = (n) => Math.floor(Math.random() * n);
+const pick = (a) => a[rnd(a.length)];
+const between = (a, b) => a + rnd(b - a + 1);
+const value = (s) => [...s].reduce((t, p) => t + VALUE[p], 0);
+
+/** 回傳 [使用者子力, 對手子力]（不含王），抽不到合適的就回傳 null。 */
+function drawMaterial(theme, count, goal) {
+  if (theme === 'mate') return [pick(MATES), ''];
+  if (theme === 'any') theme = pick(['pawn', 'pawn', 'rook', 'rook', 'minor', 'minor', 'queen', 'mixed', 'mixed']);
+  const total = between(...COUNTS[count]);
+  let a, b;
+  if (theme === 'mixed') [a, b] = pick(MIXED);
+  else if (theme === 'pawn') a = b = '';
+  else if (theme === 'rook') a = b = 'R';
+  else if (theme === 'queen') a = b = 'Q';
+  else [a, b] = [pick(['B', 'N']), pick(['B', 'N'])];
+
+  const pawns = total - 2 - a.length - b.length;
+  if (pawns < 0 || (theme !== 'mixed' && pawns === 0)) return null;
+  const pa = theme === 'mixed' ? between(0, pawns) : Math.ceil(pawns / 2) + (goal === 'win' && pawns > 3 ? rnd(2) : 0);
+  a += 'P'.repeat(pa);
+  b += 'P'.repeat(pawns - pa);
+  if (pa > 8 || pawns - pa > 8) return null;
+
+  // 取勝題使用者是優勢方；守和題使用者是子力相等或較少的一方
+  const diff = value(a) - value(b);
+  if (goal === 'win') return diff >= -2 && diff <= (count === 'large' ? 3 : 5) ? [a, b] : null;
+  if (Math.abs(diff) > 5) return null;
+  return diff > 0 ? [b, a] : [a, b];
+}
+
+/** 隨機擺子，回傳輪到 userColor 走的 FEN。row 0 = 第 8 橫線。 */
+function place([mine, theirs], userColor) {
+  const board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  const kings = [];
+  for (const [set, color] of [[mine, userColor], [theirs, userColor === 'w' ? 'b' : 'w']]) {
+    let bishopShade = null;
+    const files = new Set();
+    for (const p of 'K' + set) {
+      for (let tries = 0; ; tries++) {
+        if (tries > 60) return null;
+        const c = rnd(8);
+        let r = rnd(8);
+        if (p === 'P') {
+          r = color === 'w' ? between(2, 6) : between(1, 5);
+          if (files.has(c) && Math.random() < 0.85) continue; // 少一點疊兵比較像實戰
+        }
+        if (board[r][c]) continue;
+        if (p === 'B') {
+          const shade = (r + c) % 2;
+          if (shade === bishopShade) continue;
+          bishopShade = shade;
+        }
+        if (p === 'K') {
+          if (kings.some(([kr, kc]) => Math.abs(kr - r) <= 1 && Math.abs(kc - c) <= 1)) continue;
+          kings.push([r, c]);
+        }
+        if (p === 'P') files.add(c);
+        board[r][c] = color === 'w' ? p : p.toLowerCase();
+        break;
+      }
+    }
+  }
+  const rows = board.map((row) => row.map((x) => x ?? '1').join('').replace(/1+/g, (m) => m.length));
+  return `${rows.join('/')} ${userColor} - - 0 1`;
+}
+
+const flip = (fen) => fen.replace(/ ([wb]) /, (_, c) => ` ${c === 'w' ? 'b' : 'w'} `);
+const takesPiece = (m) => m.captured && m.captured !== 'p';
+
+/** 合法、雙方都沒被將軍、沒有立刻吃子或升變這種一步定勝負的局面。 */
+export function isQuiet(fen) {
+  const me = new Chess(fen);
+  const opp = new Chess(flip(fen));
+  if (me.isCheck() || opp.isCheck() || me.isGameOver()) return false;
+  const moves = me.moves({ verbose: true });
+  if (moves.length < 4 || moves.some((m) => takesPiece(m) || m.promotion)) return false;
+  return !opp.moves({ verbose: true }).some(takesPiece);
+}
+
+const breathe = () => new Promise((r) => setTimeout(r, 0));
+
+/** 出一題。settings: { goal, theme, count, tolerance, color } */
+export async function generate(settings, engine, signal, onTry) {
+  const { theme, count } = settings;
+  const goal = theme === 'mate' ? 'win' : settings.goal === 'any' ? pick(['win', 'draw']) : settings.goal;
+  const [lo, hi] = theme === 'mate' ? [0, 1] : TOLERANCE[settings.tolerance];
+  const deadline = Date.now() + 60000;
+
+  for (let tries = 1; Date.now() < deadline; tries++) {
+    signal?.throwIfAborted();
+    if (tries % 200 === 0) await breathe();
+    const material = drawMaterial(theme, count, goal);
+    if (!material) continue;
+    const userColor = settings.color === 'any' ? pick(['w', 'b']) : settings.color;
+    const fen = place(material, userColor);
+    if (!fen || !isQuiet(fen)) continue;
+    onTry?.(tries);
+
+    // 先粗篩，再逐步分析，最後多想一下確認
+    const fits = (cp) => (goal === 'win' ? cp >= 300 : Math.abs(cp) <= 50);
+    const evaluate = async (movetime) => (await engine.search({ fen, movetime })).lines[0]?.cp ?? 0;
+    if (!fits(await evaluate(100))) continue;
+    signal?.throwIfAborted();
+    const moves = await analyzeMoves(fen, goal, engine, 800);
+    signal?.throwIfAborted();
+    const share = moves.filter((m) => m.keeps).length / moves.length;
+    if (share < lo || share > hi || (settings.tolerance !== 'hard' && theme !== 'mate' && share === lo && lo > 0)) continue;
+    const cp = await evaluate(1000);
+    signal?.throwIfAborted();
+    if (!fits(cp)) continue;
+    return { fen, goal, userColor, cp, share, theme };
+  }
+  throw new Error('一分鐘內找不到符合條件的局面，請放寬條件再試。');
+}

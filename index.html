@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 只允許載入同一個網站的檔案，不會連到任何外部伺服器 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'">
+<title>殘局訓練器</title>
+<link rel="icon" href="vendor/pieces/wK.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1f5f4a">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <section class="play">
+    <div id="board" class="board" aria-label="棋盤"></div>
+    <p class="fen"><code id="fen"></code><button id="copy" class="link">複製 FEN</button></p>
+  </section>
+
+  <section class="side">
+    <header>
+      <h1>殘局訓練器</h1>
+      <p id="stats" class="muted"></p>
+    </header>
+
+    <div id="verdict" class="verdict">
+      <strong id="verdict-title">準備中</strong>
+      <span id="verdict-detail"></span>
+    </div>
+
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+
+    <div class="actions">
+      <button id="next" class="primary">下一題</button>
+      <button id="retry">重練本題</button>
+      <button id="undo">悔棋</button>
+      <button id="hint">提示</button>
+      <button id="show">走法分析</button>
+    </div>
+
+    <div id="analysis" class="analysis" hidden></div>
+    <ol id="moves" class="moves" aria-label="著法紀錄"></ol>
+
+    <details id="settings" open>
+      <summary>出題設定</summary>
+      <div class="grid">
+        <label>目標
+          <select name="goal"><option value="any">隨機</option><option value="win">我大優，要取勝</option><option value="draw">均勢，要守和</option></select></label>
+        <label>類型
+          <select name="theme"><option value="any">隨機</option><option value="pawn">兵殘局</option><option value="rook">車殘局</option><option value="minor">輕子殘局</option><option value="queen">后殘局</option><option value="mixed">不同子力</option><option value="mate">基本將殺</option></select></label>
+        <label>總子數（含王）
+          <select name="count"><option value="small">3–5</option><option value="medium">6–7</option><option value="large">8–12</option></select></label>
+        <label>容錯
+          <select name="tolerance"><option value="any">不限</option><option value="easy">寬：過半走法可行</option><option value="medium">中：20–50% 可行</option><option value="hard">窄：不到 20% 可行</option></select></label>
+        <label>我執
+          <select name="color"><option value="any">隨機</option><option value="w">白方</option><option value="b">黑方</option></select></label>
+        <label>守和要撐
+          <select name="hold"><option value="15">15 步</option><option value="25">25 步</option><option value="0">直到規則和棋</option></select></label>
+      </div>
+      <label class="check"><input type="checkbox" name="instant"> 失誤時立刻告訴我</label>
+      <label class="check"><input type="checkbox" name="resign"> 對手只剩單王、我有后或車時直接判勝</label>
+      <p class="muted">出題條件從下一題開始生效。</p>
+    </details>
+  </section>
+</main>
+<dialog id="promo" aria-label="選擇升變棋子"></dialog>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
