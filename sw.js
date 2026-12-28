@@ -1,8 +1,8 @@
 // 離線支援：有網路就用最新檔案，連不上才用快取。
-const CACHE = 'endgame-v3';
+const CACHE = 'endgame-v4';
 const FILES = [
   './', 'style.css', 'manifest.webmanifest', 'icons/192.png', 'icons/512.png',
-  'js/app.js', 'js/engine.js', 'js/evaluate.js', 'js/generator.js', 'js/progress.js',
+  'js/app.js', 'js/engine.js', 'js/evaluate.js', 'js/generator.js', 'js/progress.js', 'js/position.js',
   'vendor/chess.js', 'vendor/stockfish-19-lite-single.js', 'vendor/stockfish-19-lite-single.wasm',
   ...['w', 'b'].flatMap((c) => [...'KQRBNP'].map((p) => `vendor/pieces/${c}${p}.svg`)),
 ];

@@ -61,6 +61,16 @@ button:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visib
 .moves:empty { display: none; }
 .moves .slip { color: var(--bad); font-weight: 600; }
 
+.editing .side > :not(.editor), .editing .fen { display: none; }
+.editing .sq { cursor: pointer; }
+.palette { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin: 12px 0; }
+.palette button { aspect-ratio: 1; padding: 2px; background: var(--light); color: #26352e; font-size: .78rem; min-width: 0; }
+.palette button[aria-pressed=true] { outline: 3px solid var(--accent); outline-offset: 1px; }
+.palette img { width: 100%; display: block; }
+.palette button:nth-child(7) { grid-row: span 2; aspect-ratio: auto; }
+.field { display: grid; gap: 3px; font-size: .85rem; color: var(--muted); }
+.field input { font: inherit; font-size: 1rem; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; width: 100%; }
+.edit-msg { min-height: 1.6em; color: var(--bad); margin-bottom: 8px; }
 .moves .link { color: inherit; text-decoration: none; }
 .moves .now { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 .nav { margin: 8px 0; }

@@ -24,6 +24,23 @@
       <p id="stats" class="muted"></p>
     </header>
 
+    <div id="editor" class="editor" hidden>
+      <p><b>自訂盤面</b></p>
+      <p class="muted">選一個棋子，再點棋盤擺上去；點同樣的棋子會拿掉。</p>
+      <div id="palette" class="palette"></div>
+      <label class="field">或貼上 FEN <input id="edit-fen" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <div class="grid">
+        <label>我執 <select id="edit-me"><option value="w">白方</option><option value="b">黑方</option></select></label>
+        <label>輪到誰走 <select id="edit-turn"><option value="w">白方</option><option value="b">黑方</option></select></label>
+      </div>
+      <p id="edit-msg" class="edit-msg" role="status" aria-live="polite"></p>
+      <div class="actions">
+        <button id="edit-start" class="primary">開始</button>
+        <button id="edit-clear">清空棋盤</button>
+        <button id="edit-cancel">取消</button>
+      </div>
+    </div>
+
     <div id="verdict" class="verdict">
       <strong id="verdict-title">準備中</strong>
       <span id="verdict-detail"></span>
@@ -45,6 +62,8 @@
     <div class="actions">
       <button id="next" class="primary">下一題</button>
       <button id="review">複習錯題</button>
+      <button id="save">加入錯題本</button>
+      <button id="custom">自訂盤面</button>
       <button id="retry">重練本題</button>
       <button id="undo">悔棋</button>
       <button id="hint">提示</button>

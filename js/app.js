@@ -3,8 +3,9 @@ import { Engine } from './engine.js';
 import { analyzeMoves, chooseReply, judge, posKey } from './evaluate.js';
 import { generate } from './generator.js';
 import {
-  THEMES, GOALS, allMistakes, dueMistakes, recordResult, removeMistake, summary, weakWeights,
+  THEMES, GOALS, addMistake, allMistakes, dueMistakes, findMistake, recordResult, removeMistake, summary, weakWeights,
 } from './progress.js';
+import { checkPosition, classify, parseFen, toFen } from './position.js';
 
 const $ = (id) => document.getElementById(id);
 const COLOR = { w: '白方', b: '黑方' };
@@ -31,6 +32,7 @@ let hintMove = null;
 let busy = false;
 let view = null; // 檢討畫面，見 openView
 let lineTicket = 0;
+let edit = null; // 自訂盤面編輯中，見 openEditor
 
 // ---------- 出題 ----------
 const genKey = () => JSON.stringify(['goal', 'theme', 'count', 'tolerance', 'color', 'guess'].map((k) => settings[k]));
@@ -80,20 +82,22 @@ function start(puzzle, { counted = true, review = false, guess = false, prefix =
     counted, // 這局是否還會列入成績
     review, guessing: guess, slipped: false,
   };
-  selected = hintMove = view = null;
+  selected = hintMove = view = edit = null;
   busy = false;
   $('analysis').hidden = true;
   if (guess) {
-    setVerdict('', '你覺得這個局面是？', `你執${COLOR[puzzle.userColor]}先走。判斷完再開始下。`);
+    setVerdict('', '你覺得這個局面是？', `${whoStarts()}判斷完再開始下。`);
     setStatus('');
   } else reveal(prefix);
   render();
+  if (!guess) opening();
 }
+const whoStarts = () => `你執${COLOR[game.userColor]}${game.chess.turn() === game.userColor ? '先走' : '，對手先走'}。`;
 
 function reveal(prefix = '') {
-  const { goal, userColor, cp, review } = game;
+  const { goal, cp, review } = game;
   const hold = Number(settings.hold);
-  const detail = `${prefix}${review ? '錯題複習。' : ''}你執${COLOR[userColor]}先走。Stockfish 評估 ${formatCp(cp)}。`;
+  const detail = `${prefix}${review ? '錯題複習。' : ''}${whoStarts()}Stockfish 評估 ${formatCp(cp)}。`;
   if (goal === 'win') setVerdict('win', '你大優，目標：取勝', detail);
   else setVerdict('draw', '均勢，目標：守和', `${detail}${hold ? `撐過 ${hold} 步不敗就算成功。` : ''}`);
   setStatus('輪到你走。');
@@ -109,6 +113,7 @@ function answerGuess(goal) {
   reveal(ok ? '判斷正確！' : '判斷錯誤。');
   renderProgress();
   render();
+  opening();
 }
 
 // 大優走成均勢後，那個局面輪到對手走，正好是一道守和題：換邊讓使用者親自守守看
@@ -158,7 +163,7 @@ const leaveGame = () => { if (game?.slipped && !game.over) record(false); };
 
 // ---------- 對局 ----------
 const formatCp = (cp) => (Math.abs(cp) > 90000 ? (cp > 0 ? '可將殺' : '被將殺') : (cp >= 0 ? '+' : '−') + (Math.abs(cp) / 100).toFixed(1));
-const myTurn = () => game && !game.over && !busy && !view && !game.guessing && game.chess.turn() === game.userColor;
+const myTurn = () => game && !game.over && !busy && !view && !edit && !game.guessing && game.chess.turn() === game.userColor;
 
 function ruleResult() {
   const c = game.chess;
@@ -191,6 +196,39 @@ function checkEnd() {
   const r = ruleResult();
   if (r) { finish(r); return true; }
   return false;
+}
+
+/** 對手走一步；期間換題或悔棋就回傳 false。 */
+async function opponentMove(g, my) {
+  const fen = g.chess.fen();
+  const seen = new Set([posKey(g.fen), ...g.log.map((m) => posKey(m.fenBefore))]);
+  const uci = await chooseReply({
+    startFen: g.fen, moves: g.log.map((m) => m.uci), fen, goal: g.goal, seen, engine: playEngine,
+  });
+  if (my !== ticket) return false;
+  const reply = g.chess.move(uci);
+  g.log.push({ san: reply.san, uci: reply.lan, fenBefore: fen });
+  busy = false;
+  return true;
+}
+
+/** 自訂盤面可能是對手先走。 */
+async function opening() {
+  const g = game;
+  if (g.chess.turn() === g.userColor) return;
+  const my = ticket;
+  busy = true;
+  setStatus('對手思考中…');
+  render();
+  try {
+    if (!(await opponentMove(g, my)) || checkEnd()) return;
+    setStatus('輪到你走。');
+  } catch (e) {
+    if (my !== ticket) return;
+    busy = false;
+    setStatus(`對手無法應著：${e.message}`, 'bad');
+  }
+  render();
 }
 
 async function userMove(from, to, promotion) {
@@ -226,15 +264,7 @@ async function userMove(from, to, promotion) {
       return finish({ draw: true, text: `守住 ${myMoves} 步` });
     }
 
-    const seen = new Set([posKey(g.fen), ...g.log.map((m) => posKey(m.fenBefore))]);
-    const uci = await chooseReply({
-      startFen: g.fen, moves: g.log.map((m) => m.uci), fen, goal: g.goal, seen, engine: playEngine,
-    });
-    if (my !== ticket) return;
-    const reply = g.chess.move(uci);
-    g.log.push({ san: reply.san, uci: reply.lan, fenBefore: fen });
-    busy = false;
-    if (checkEnd()) return;
+    if (!(await opponentMove(g, my)) || checkEnd()) return;
 
     if (slipNow && settings.instant) {
       setStatus(slipText(entry, verdict), 'bad');
@@ -406,6 +436,74 @@ function renderViewer() {
   } else $('viewer-note').textContent = `評估 ${formatCp(known(i))}（以你的角度）`;
 }
 
+// ---------- 自訂盤面 ----------
+// edit = { board, turn, castling, ep, me, tool }，tool 是要擺的棋子（如 'wK'）或 'x' 擦除
+function openEditor() {
+  if (!game) { ticket++; busy = false; } // 還在出題就不等了，背景會繼續準備
+  lineTicket++;
+  selected = hintMove = null;
+  const fen = shown()?.fen() ?? '8/8/8/8/8/8/8/8 w - - 0 1';
+  view = null;
+  const pos = parseFen(fen);
+  edit = { ...pos, me: game?.userColor ?? 'w', tool: 'wK' };
+  editMessage('');
+  render();
+}
+function closeEditor() {
+  edit = null;
+  if (game) render();
+  else nextPuzzle();
+}
+function editMessage(text) {
+  $('edit-msg').textContent = text;
+}
+function editSquare(sq) {
+  edit.badFen = false; // 改用擺子，欄位會換成目前盤面的 FEN
+  const [color, type] = edit.tool === 'x' ? [] : [edit.tool[0], edit.tool[1].toLowerCase()];
+  const old = edit.board[sq];
+  if (type === 'k') { // 每方只有一個王，擺新的就把舊的移走
+    for (const [s, p] of Object.entries(edit.board)) if (p.type === 'k' && p.color === color) delete edit.board[s];
+  }
+  if (!type || (old?.color === color && old.type === type)) delete edit.board[sq];
+  else edit.board[sq] = { color, type };
+  edit.castling = edit.ep = '-';
+  editMessage('');
+  render();
+}
+async function startCustom() {
+  const e = edit;
+  if (e.badFen) return editMessage('FEN 格式不正確，請修正或直接在棋盤上擺子。');
+  let fen;
+  try { fen = checkPosition(e); } catch (err) { return editMessage(err.message); }
+  const { me, turn } = e;
+  const theme = classify(e.board, me);
+  editMessage('Stockfish 評估中…');
+  $('edit-start').disabled = true;
+  try {
+    const { lines } = await playEngine.search({ fen, movetime: 2000 });
+    if (edit !== e || toFen(e) !== fen || e.me !== me) return; // 等待時又改了盤面
+    const cp = (lines[0]?.cp ?? 0) * (turn === me ? 1 : -1) || 0;
+    if (cp <= -150) {
+      editMessage(`你這方是劣勢（評估 ${formatCp(cp)}），不適合當取勝或守和題。`);
+      addAction('改執對方', () => { e.me = me === 'w' ? 'b' : 'w'; render(); startCustom(); }, $('edit-msg'));
+      return;
+    }
+    leaveGame();
+    start({ fen, goal: cp >= 150 ? 'win' : 'draw', userColor: me, cp, theme }, { guess: settings.guess && theme !== 'mate', prefix: '自訂盤面。' });
+  } catch (err) {
+    if (edit === e) editMessage(`無法評估：${err.message}`);
+  } finally { $('edit-start').disabled = false; }
+}
+function renderEditor() {
+  $('editor').hidden = !edit;
+  document.body.classList.toggle('editing', !!edit);
+  if (!edit) return;
+  for (const b of $('palette').children) b.setAttribute('aria-pressed', b.dataset.tool === edit.tool);
+  $('edit-me').value = edit.me;
+  $('edit-turn').value = edit.turn;
+  if (document.activeElement !== $('edit-fen')) $('edit-fen').value = toFen(edit);
+}
+
 // ---------- 畫面 ----------
 function setVerdict(cls, title, detail) {
   $('verdict').className = `verdict ${cls}`;
@@ -459,7 +557,7 @@ function renderProgress() {
     text.textContent = `${THEMES[m.theme] ?? '其他'}・${GOALS[m.goal]}・${days <= 0 ? '今天可複習' : `${days} 天後`}`;
     li.append(text);
     addAction('練習', () => reviewPuzzle(m), li);
-    addAction('刪除', () => { removeMistake(m); renderProgress(); }, li);
+    addAction('刪除', () => { removeMistake(m); renderProgress(); render(); }, li);
     return li;
   }));
 }
@@ -470,11 +568,17 @@ const shown = () => view?.chess ?? game?.chess;
 function render() {
   renderBoard();
   renderViewer();
+  renderEditor();
   const has = !!game;
   $('next').disabled = !has && busy;
   $('retry').disabled = !has || game.guessing;
   $('guess').hidden = !game?.guessing;
-  $('undo').disabled = !has || !game.log.length;
+  $('undo').disabled = !has || !game.log.some((m) => m.mine);
+  $('custom').disabled = has && busy;
+  const saved = has && findMistake(game);
+  const fresh = saved && saved.step === 0 && saved.due > Date.now();
+  $('save').disabled = !has || !!fresh;
+  $('save').textContent = fresh ? '已在錯題本' : saved ? '重新複習' : '加入錯題本';
   $('hint').disabled = !myTurn();
   $('show').disabled = !has || busy || game.guessing || shown().isGameOver() || shown().turn() !== game.userColor;
   const fen = has ? shown().fen() : '';
@@ -496,16 +600,16 @@ function render() {
 }
 
 function renderBoard() {
-  const c = shown();
-  const black = game?.userColor === 'b';
-  const last = view ? view.moves[view.i - 1] : game?.log.at(-1)?.uci;
+  const c = edit ? null : shown();
+  const black = (edit ? edit.me : game?.userColor) === 'b';
+  const last = edit ? null : view ? view.moves[view.i - 1] : game?.log.at(-1)?.uci;
   const targets = selected ? c.moves({ square: selected, verbose: true }) : [];
   const squares = [];
   for (let i = 0; i < 64; i++) {
     const r = black ? 7 - (i >> 3) : i >> 3;
     const f = black ? 7 - (i & 7) : i & 7;
     const name = 'abcdefgh'[f] + (8 - r);
-    const piece = c?.get(name);
+    const piece = edit ? edit.board[name] : c?.get(name);
     const el = document.createElement('div');
     el.className = `sq ${(r + f) % 2 ? 'd' : 'l'}`;
     el.dataset.sq = name;
@@ -515,8 +619,8 @@ function renderBoard() {
       img.alt = `${name} ${COLOR[piece.color]}${NAME[piece.type]}`;
       img.draggable = false;
       el.append(img);
-      if (piece.color === game.userColor && myTurn()) el.classList.add('mine');
-      if (piece.type === 'k' && piece.color === c.turn() && c.isCheck()) el.classList.add('check');
+      if (!edit && piece.color === game.userColor && myTurn()) el.classList.add('mine');
+      if (c && piece.type === 'k' && piece.color === c.turn() && c.isCheck()) el.classList.add('check');
     }
     if (last && (last.startsWith(name) || last.slice(2, 4) === name)) el.classList.add('last');
     if (hintMove && (hintMove.startsWith(name) || hintMove.slice(2, 4) === name)) el.classList.add('hint');
@@ -553,9 +657,10 @@ function askPromotion(done) {
 }
 
 $('board').addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !myTurn()) return;
+  if (e.button !== 0 || !(edit || myTurn())) return;
   const sq = squareAt(e.clientX, e.clientY);
   if (!sq) return;
+  if (edit) return editSquare(sq);
   if (selected && sq !== selected && tryMove(selected, sq)) return;
   const own = game.chess.get(sq)?.color === game.userColor;
   const wasSelected = selected === sq;
@@ -601,6 +706,31 @@ $('board').addEventListener('pointerdown', (e) => {
 // ---------- 按鈕與設定 ----------
 $('next').onclick = nextPuzzle;
 $('review').onclick = nextReview;
+$('save').onclick = () => { addMistake(game); renderProgress(); render(); };
+$('custom').onclick = openEditor;
+$('edit-cancel').onclick = closeEditor;
+$('edit-start').onclick = startCustom;
+$('edit-clear').onclick = () => { edit.badFen = false; edit.board = {}; edit.castling = edit.ep = '-'; editMessage(''); render(); };
+$('edit-me').onchange = (e) => { edit.me = e.target.value; editMessage(''); render(); };
+$('edit-turn').onchange = (e) => { edit.turn = e.target.value; edit.ep = '-'; editMessage(''); render(); };
+$('edit-fen').oninput = (e) => {
+  edit.badFen = false;
+  editMessage('');
+  if (!e.target.value.trim()) return;
+  try { Object.assign(edit, parseFen(e.target.value)); } catch (err) { edit.badFen = true; editMessage(err.message); }
+  render();
+};
+$('palette').append(...['wK', 'wQ', 'wR', 'wB', 'wN', 'wP', 'x', 'bK', 'bQ', 'bR', 'bB', 'bN', 'bP'].map((tool) => {
+  const b = document.createElement('button');
+  b.dataset.tool = tool;
+  if (tool === 'x') b.textContent = '擦除';
+  else {
+    const name = COLOR[tool[0]] + NAME[tool[1].toLowerCase()];
+    b.append(Object.assign(document.createElement('img'), { src: `vendor/pieces/${tool}.svg`, alt: name }));
+  }
+  b.onclick = () => { edit.tool = tool; render(); };
+  return b;
+}));
 $('guess-win').onclick = () => answerGuess('win');
 $('guess-draw').onclick = () => answerGuess('draw');
 $('v-first').onclick = () => seek(0);
@@ -650,4 +780,4 @@ renderProgress();
 nextPuzzle();
 
 // 供自動測試使用
-window.trainer = { get game() { return game; }, get busy() { return busy; }, get view() { return view; }, start, userMove, settings, stats };
+window.trainer = { get game() { return game; }, get busy() { return busy; }, get view() { return view; }, get edit() { return edit; }, start, userMove, settings, stats };

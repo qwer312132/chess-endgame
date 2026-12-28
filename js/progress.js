@@ -27,23 +27,31 @@ export function removeMistake(m) {
   write('book', book);
 }
 
+export const findMistake = (p) => book.find((m) => same(m, p));
+
+/** 放進錯題本，明天開始複習；已經在裡面就從頭算。 */
+export function addMistake({ fen, goal, userColor, cp, share, theme }) {
+  book = book.filter((m) => !same(m, { fen, goal }));
+  book.push({ fen, goal, userColor, cp, share, theme, step: 0, due: dayFromNow(INTERVALS[0]) });
+  write('book', book);
+  navigator.storage?.persist?.().catch(() => {}); // 請瀏覽器不要自動清掉紀錄
+}
+
 /** 記錄一題的結果，並更新錯題本。 */
-export function recordResult({ fen, goal, userColor, cp, share, theme }, ok, review) {
+export function recordResult(puzzle, ok, review) {
+  const { goal, theme } = puzzle;
   history.push({ t: Date.now(), theme, goal, ok, ...(review && { review: true }) });
   if (history.length > 2000) history.splice(0, history.length - 2000);
   write('history', history);
 
-  const old = book.find((m) => same(m, { fen, goal }));
-  if (!ok) {
-    book = book.filter((m) => m !== old);
-    book.push({ fen, goal, userColor, cp, share, theme, step: 0, due: dayFromNow(INTERVALS[0]) });
-    navigator.storage?.persist?.().catch(() => {}); // 請瀏覽器不要自動清掉紀錄
-  } else if (old && old.due <= Date.now()) {
+  const old = findMistake(puzzle);
+  if (!ok) addMistake(puzzle);
+  else if (old && old.due <= Date.now()) {
     old.step++;
     if (old.step >= INTERVALS.length) book = book.filter((m) => m !== old);
     else old.due = dayFromNow(INTERVALS[old.step]);
+    write('book', book);
   }
-  write('book', book);
 }
 
 /** { pawn: { win: { ok, n }, draw: { ok, n } }, ... }，不含複習（同一題重做會讓數字失真）。 */

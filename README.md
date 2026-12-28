@@ -19,11 +19,13 @@
 - 取勝題要將殺對手；預設在對手只剩單王、你有后或車時直接判勝。
 - 守和題撐過設定步數，或依規則成和，就算成功。
 - 取勝題走成均勢時，可以按「換邊守和」，從那個局面改執對方，當成新的一題。
+- 「自訂盤面」可以擺子或貼 FEN，由 Stockfish 判定大優或均勢後開始；結果同樣列入成績。
+- 覺得只是運氣好答對的題目，可以按「加入錯題本」自己加進去。
 - 失敗的題目會進錯題本，隔 1、3、7 天複習，連續答對三次移除；複習不列入成績統計。
 - 紀錄存在瀏覽器裡，不同裝置不會同步，清除網站資料就會消失。
 - 用過提示、走法分析、悔棋或重練的題目不列入成功次數；失誤後悔棋或放棄算失敗。
 
 ## 檔案
 
-- `js/generator.js` 出題、`js/evaluate.js` 判定與對手應著、`js/progress.js` 紀錄與錯題本、`js/engine.js` Stockfish 包裝、`js/app.js` 畫面與對局流程
+- `js/generator.js` 出題、`js/evaluate.js` 判定與對手應著、`js/position.js` 自訂盤面檢查、`js/progress.js` 紀錄與錯題本、`js/engine.js` Stockfish 包裝、`js/app.js` 畫面與對局流程
 - `vendor/` 第三方元件：Stockfish.js（GPL-3.0）、chess.js（BSD-2-Clause）、cburnett 棋子圖（取自 lichess-org/lila）
