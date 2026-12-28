@@ -27,12 +27,24 @@
     <div id="verdict" class="verdict">
       <strong id="verdict-title">準備中</strong>
       <span id="verdict-detail"></span>
+      <div id="guess" class="actions" hidden><button id="guess-win">我大優</button><button id="guess-draw">均勢</button></div>
     </div>
 
     <div id="status" class="status" role="status" aria-live="polite"></div>
 
+    <div id="viewer" class="analysis" hidden>
+      <p><b id="viewer-title"></b></p>
+      <div class="actions nav">
+        <button id="v-first" aria-label="最前">⏮</button><button id="v-prev" aria-label="上一步">◀</button><button id="v-next" aria-label="下一步">▶</button><button id="v-last" aria-label="最後">⏭</button><button id="v-close">返回</button>
+      </div>
+      <p id="viewer-pos"></p>
+      <p id="viewer-note"></p>
+      <p id="viewer-actions"></p>
+    </div>
+
     <div class="actions">
       <button id="next" class="primary">下一題</button>
+      <button id="review">複習錯題</button>
       <button id="retry">重練本題</button>
       <button id="undo">悔棋</button>
       <button id="hint">提示</button>
@@ -42,13 +54,28 @@
     <div id="analysis" class="analysis" hidden></div>
     <ol id="moves" class="moves" aria-label="著法紀錄"></ol>
 
+    <details>
+      <summary id="book-title">錯題本</summary>
+      <p id="book-note" class="muted"></p>
+      <ul id="book-rows" class="book"></ul>
+    </details>
+
+    <details>
+      <summary>弱點統計</summary>
+      <table>
+        <thead><tr><th>類型</th><th>取勝</th><th>守和</th></tr></thead>
+        <tbody id="weak-rows"></tbody>
+      </table>
+      <p id="weak-note" class="muted"></p>
+    </details>
+
     <details id="settings" open>
       <summary>出題設定</summary>
       <div class="grid">
         <label>目標
           <select name="goal"><option value="any">隨機</option><option value="win">我大優，要取勝</option><option value="draw">均勢，要守和</option></select></label>
         <label>類型
-          <select name="theme"><option value="any">隨機</option><option value="pawn">兵殘局</option><option value="rook">車殘局</option><option value="minor">輕子殘局</option><option value="queen">后殘局</option><option value="mixed">不同子力</option><option value="mate">基本將殺</option></select></label>
+          <select name="theme"><option value="any">隨機</option><option value="weak">加強弱點</option><option value="pawn">兵殘局</option><option value="rook">車殘局</option><option value="minor">輕子殘局</option><option value="queen">后殘局</option><option value="mixed">不同子力</option><option value="mate">基本將殺</option></select></label>
         <label>總子數（含王）
           <select name="count"><option value="small">3–5</option><option value="medium">6–7</option><option value="large">8–12</option></select></label>
         <label>容錯
@@ -58,6 +85,7 @@
         <label>守和要撐
           <select name="hold"><option value="15">15 步</option><option value="25">25 步</option><option value="0">直到規則和棋</option></select></label>
       </div>
+      <label class="check"><input type="checkbox" name="guess"> 先讓我判斷大優或均勢（目標選「隨機」時）</label>
       <label class="check"><input type="checkbox" name="instant"> 失誤時立刻告訴我</label>
       <label class="check"><input type="checkbox" name="resign"> 對手只剩單王、我有后或車時直接判勝</label>
       <p class="muted">出題條件從下一題開始生效。</p>

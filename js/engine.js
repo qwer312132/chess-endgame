@@ -39,7 +39,7 @@ export class Engine {
     });
   }
 
-  /** 回傳 { best, lines: [{ uci, cp }] }，cp 以輪走方為準，將殺以 ±100000 附近的值表示。 */
+  /** 回傳 { best, lines: [{ uci, cp, pv }] }，cp 以輪走方為準，將殺以 ±100000 附近的值表示。 */
   search({ fen, moves = [], movetime = 500, multipv = 1, searchmoves = null }) {
     const run = async () => {
       await this.ready;
@@ -53,11 +53,11 @@ export class Engine {
         (l) => l.startsWith('bestmove'),
         movetime + 20000,
         (l) => {
-          const m = l.match(/^info .*?score (cp|mate) (-?\d+)(?! (?:upper|lower)bound).* pv (\S+)/);
+          const m = l.match(/^info .*?score (cp|mate) (-?\d+)(?! (?:upper|lower)bound).* pv (.+)$/);
           if (!m || / (upper|lower)bound /.test(l)) return;
           const v = Number(m[2]);
           const cp = m[1] === 'cp' ? v : v > 0 ? MATE - v : -MATE - v;
-          lines.set(Number(l.match(/ multipv (\d+)/)?.[1] ?? 1), { uci: m[3], cp });
+          lines.set(Number(l.match(/ multipv (\d+)/)?.[1] ?? 1), { uci: m[3].split(' ')[0], cp, pv: m[3].trim().split(' ') });
         },
       );
       const best = done.split(' ')[1];

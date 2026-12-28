@@ -29,6 +29,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 class Server(http.server.ThreadingHTTPServer):
     allow_reuse_address = False  # Windows 上設為 True 會讓兩個程式同時佔用同一個埠
+    request_queue_size = 128  # 網頁一次會載入幾十個檔案，預設的 5 可能拒絕連線
 
 
 def main():

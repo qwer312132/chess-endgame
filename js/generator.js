@@ -18,10 +18,11 @@ const pick = (a) => a[rnd(a.length)];
 const between = (a, b) => a + rnd(b - a + 1);
 const value = (s) => [...s].reduce((t, p) => t + VALUE[p], 0);
 
+const MAX_EDGE = 3; // 取勝題最多只多一個輕子的子力，否則太像直接多一隻后
+
 /** 回傳 [使用者子力, 對手子力]（不含王），抽不到合適的就回傳 null。 */
-function drawMaterial(theme, count, goal) {
+function drawMaterial(theme, count, goal, mixSides) {
   if (theme === 'mate') return [pick(MATES), ''];
-  if (theme === 'any') theme = pick(['pawn', 'pawn', 'rook', 'rook', 'minor', 'minor', 'queen', 'mixed', 'mixed']);
   const total = between(...COUNTS[count]);
   let a, b;
   if (theme === 'mixed') [a, b] = pick(MIXED);
@@ -39,8 +40,10 @@ function drawMaterial(theme, count, goal) {
 
   // 取勝題使用者是優勢方；守和題使用者是子力相等或較少的一方
   const diff = value(a) - value(b);
-  if (goal === 'win') return diff >= -2 && diff <= (count === 'large' ? 3 : 5) ? [a, b] : null;
+  if (goal === 'win') return diff >= -2 && diff <= MAX_EDGE ? [a, b] : null;
   if (Math.abs(diff) > 5) return null;
+  // 要使用者先判斷局面時，有些均勢題讓他子力較多，才不會數子力就知道答案
+  if (mixSides && Math.abs(diff) <= MAX_EDGE && Math.random() < 0.5) return diff > 0 ? [a, b] : [b, a];
   return diff > 0 ? [b, a] : [a, b];
 }
 
@@ -80,6 +83,13 @@ function place([mine, theirs], userColor) {
   return `${rows.join('/')} ${userColor} - - 0 1`;
 }
 
+const ANY = ['pawn', 'pawn', 'rook', 'rook', 'minor', 'minor', 'queen', 'mixed', 'mixed'];
+
+function pickWeighted(list) {
+  let r = Math.random() * list.reduce((t, x) => t + x.weight, 0);
+  return list.find((x) => (r -= x.weight) < 0) ?? list.at(-1);
+}
+
 const flip = (fen) => fen.replace(/ ([wb]) /, (_, c) => ` ${c === 'w' ? 'b' : 'w'} `);
 const takesPiece = (m) => m.captured && m.captured !== 'p';
 
@@ -95,17 +105,24 @@ export function isQuiet(fen) {
 
 const breathe = () => new Promise((r) => setTimeout(r, 0));
 
-/** 出一題。settings: { goal, theme, count, tolerance, color } */
+/** 出一題。settings: { goal, theme, count, tolerance, color, guess, weights } */
 export async function generate(settings, engine, signal, onTry) {
-  const { theme, count } = settings;
-  const goal = theme === 'mate' ? 'win' : settings.goal === 'any' ? pick(['win', 'draw']) : settings.goal;
-  const [lo, hi] = theme === 'mate' ? [0, 1] : TOLERANCE[settings.tolerance];
+  const { count } = settings;
+  let wanted = settings.theme;
+  let goal = settings.goal === 'any' ? pick(['win', 'draw']) : settings.goal;
+  if (wanted === 'mate') goal = 'win';
+  if (wanted === 'weak') {
+    ({ theme: wanted, goal } = pickWeighted(settings.weights.filter((w) => settings.goal === 'any' || w.goal === settings.goal)));
+  }
+  const mixSides = settings.guess && settings.goal === 'any';
+  const [lo, hi] = wanted === 'mate' ? [0, 1] : TOLERANCE[settings.tolerance];
   const deadline = Date.now() + 60000;
 
   for (let tries = 1; Date.now() < deadline; tries++) {
     signal?.throwIfAborted();
     if (tries % 200 === 0) await breathe();
-    const material = drawMaterial(theme, count, goal);
+    const theme = wanted === 'any' ? pick(ANY) : wanted;
+    const material = drawMaterial(theme, count, goal, mixSides);
     if (!material) continue;
     const userColor = settings.color === 'any' ? pick(['w', 'b']) : settings.color;
     const fen = place(material, userColor);
