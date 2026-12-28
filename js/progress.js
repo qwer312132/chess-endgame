@@ -1,5 +1,5 @@
 // 練習紀錄：每題結果、弱點統計、錯題本。存在這台裝置的 localStorage，有設定同步時由 sync.js 和其他裝置合併。
-export const THEMES = { pawn: '兵殘局', rook: '車殘局', minor: '輕子殘局', queen: '后殘局', mixed: '不同子力', mate: '基本將殺' };
+export const THEMES = { pawn: '兵殘局', rook: '車殘局', minor: '輕子殘局', queen: '后殘局', mixed: '不同子力', classic: '經典理論', mate: '基本將殺' };
 export const GOALS = { win: '取勝', draw: '守和' };
 export const MASTERED = 3; // 連續答對幾次後，詢問要不要從錯題本刪除
 
@@ -31,8 +31,8 @@ export const removeMistake = ({ fen, goal }) => putEntry({ fen, goal, gone: true
 export const findMistake = (p) => allMistakes().find((m) => same(m, p));
 
 /** 放進錯題本；已經在裡面就把連續答對次數歸零。 */
-export function addMistake({ fen, goal, userColor, cp, share, theme }) {
-  putEntry({ fen, goal, userColor, cp, share, theme, streak: 0 });
+export function addMistake({ fen, goal, userColor, cp, share, theme, topic }) {
+  putEntry({ fen, goal, userColor, cp, share, theme, topic, streak: 0 });
   navigator.storage?.persist?.().catch(() => {}); // 請瀏覽器不要自動清掉紀錄
 }
 
@@ -96,8 +96,8 @@ const byKey = (key) => (a, b) => (key(a) < key(b) ? -1 : 1);
 const historyKey = (h) => `${h.t}|${h.theme}|${h.goal}`;
 const bookKey = (m) => `${m.fen}|${m.goal}`;
 // 固定欄位順序，兩台合併出來的檔案才會一模一樣，不會互相一直重傳
-const tidy = ({ fen, goal, userColor, cp, share, theme, streak, at, gone }) => (
-  gone ? { fen, goal, at, gone } : { fen, goal, userColor, cp, share, theme, streak, at });
+const tidy = ({ fen, goal, userColor, cp, share, theme, topic, streak, at, gone }) => (
+  gone ? { fen, goal, at, gone } : { fen, goal, userColor, cp, share, theme, topic, streak, at });
 const newer = (a, b) => {
   if (a.at !== b.at) return a.at > b.at ? a : b;
   if (a.streak !== b.streak) return (a.streak ?? 0) < (b.streak ?? 0) ? a : b;

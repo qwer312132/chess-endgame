@@ -1,6 +1,7 @@
 import { Chess } from '../vendor/chess.js';
 import { Engine } from './engine.js';
 import { analyzeMoves, chooseReply, judge, posKey } from './evaluate.js';
+import { TOPICS, isQuiz } from './classics.js';
 import { generate } from './generator.js';
 import {
   THEMES, GOALS, MASTERED, addMistake, allMistakes, count, findMistake, mistakeTurn, pickMistake, recordResult, removeMistake, summary, totals, weakWeights,
@@ -54,8 +55,9 @@ function prepare(onTry) {
 // 穿插的錯題也要符合使用者選的條件
 const fitsSettings = (m) => (settings.goal === 'any' || m.goal === settings.goal)
   && (['any', 'weak'].includes(settings.theme) || m.theme === settings.theme)
-  && (settings.color === 'any' || m.userColor === settings.color);
-const guessFirst = (puzzle) => settings.guess && settings.goal === 'any' && puzzle.theme !== 'mate';
+  && (settings.color === 'any' || m.userColor === settings.color)
+  && (!isQuiz(m) || (settings.guess && settings.goal === 'any'));
+const guessFirst = (puzzle) => isQuiz(puzzle) || (settings.guess && settings.goal === 'any' && puzzle.theme !== 'mate');
 
 async function nextPuzzle() {
   leaveGame();
@@ -121,10 +123,27 @@ function answerGuess(goal) {
     addMistake(game);
     game.saved = true; // 判斷錯了，這局下成功也不算連對
   }
+  if (isQuiz(game)) return finishQuiz(ok);
   reveal(ok ? '判斷正確！' : '判斷錯誤，已放進錯題本。');
   renderProgress();
   render();
   opening();
+}
+
+// 子力較多的理論和棋只考判斷，不列入守和成績，但一樣算錯題本的連對
+function finishQuiz(ok) {
+  reveal(ok ? '判斷正確！' : '判斷錯誤，已放進錯題本。');
+  setVerdict('draw', '均勢，雖然你子力較多', $('verdict-detail').textContent.replace(/撐過.*$/, ''));
+  if (game.counted) recordResult(game, ok, { review: true, lucky: game.saved });
+  game.counted = false;
+  game.over = { ok };
+  setStatus('這題只考判斷，到這裡就結束。', ok ? 'good' : 'bad');
+  if (ok) offerRemoval();
+  const { fen, userColor, cp, theme, topic } = game;
+  addAction('換邊守守看', () => start({ fen, goal: 'draw', userColor: userColor === 'w' ? 'b' : 'w', cp: -cp || 0, theme, topic }, { prefix: '換邊守和：' }));
+  addAction('不信，我要贏贏看', () => $('retry').click());
+  renderProgress();
+  render();
 }
 
 // 大優走成均勢後，那個局面輪到對手走，正好是一道守和題：換邊讓使用者親自守守看
@@ -134,15 +153,15 @@ function swapSides(entry) {
   const c = new Chess(entry.fenBefore);
   c.move(entry.uci);
   start(
-    { fen: c.fen(), goal: 'draw', userColor: c.turn(), cp: entry.cp ? -entry.cp : 0, theme: game.theme },
+    { fen: c.fen(), goal: 'draw', userColor: c.turn(), cp: entry.cp ? -entry.cp : 0, theme: game.theme, topic: game.topic },
     { prefix: `換邊守和：${entry.san} 之後其實已經是均勢，換你守守看。` },
   );
 }
 
-const puzzleOf = ({ fen, goal, userColor, cp, share, theme }) => ({ fen, goal, userColor, cp, share, theme });
+const puzzleOf = ({ fen, goal, userColor, cp, share, theme, topic }) => ({ fen, goal, userColor, cp, share, theme, topic });
 function reviewPuzzle(m, guess = false) {
   leaveGame();
-  start(puzzleOf(m), { review: true, guess });
+  start(puzzleOf(m), { review: true, guess: guess || isQuiz(m) });
 }
 function nextReview() {
   leaveGame();
@@ -587,6 +606,9 @@ function render() {
   $('next').disabled = !has && busy;
   $('retry').disabled = !has || game.guessing;
   $('guess').hidden = !game?.guessing;
+  const lesson = game?.over && TOPICS[game.topic]; // 下完才公布主題，免得透露答案
+  $('lesson').hidden = !lesson;
+  if (lesson) { $('lesson-name').textContent = lesson.name; $('lesson-text').textContent = lesson.text; }
   $('undo').disabled = !has || !game.log.some((m) => m.mine);
   $('custom').disabled = has && busy;
   // 還在下的時候不透露這題是不是錯題
@@ -760,8 +782,7 @@ addEventListener('keydown', (e) => {
 addEventListener('pagehide', leaveGame); // 失誤後直接關掉也要記進錯題本
 $('retry').onclick = () => {
   leaveGame();
-  const { fen, goal, userColor, cp, share, theme } = game;
-  start({ fen, goal, userColor, cp, share, theme }, { counted: false });
+  start(puzzleOf(game), { counted: false });
 };
 $('undo').onclick = () => rewindTo(game.log.findLastIndex((m) => m.mine));
 $('hint').onclick = showHint;

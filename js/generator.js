@@ -1,5 +1,6 @@
 // 隨機出題：抽子力 → 隨機擺子 → 過濾不合法或太無聊的局面 → Stockfish 確認。
 import { Chess } from '../vendor/chess.js';
+import { TOPICS, placeTopic } from './classics.js';
 import { analyzeMoves } from './evaluate.js';
 
 const VALUE = { P: 1, N: 3, B: 3, R: 5, Q: 9 };
@@ -105,6 +106,63 @@ export function isQuiet(fen) {
 
 const breathe = () => new Promise((r) => setTimeout(r, 0));
 
+/** 經典理論題要求比較鬆：合法、沒被將軍、不能馬上吃子或升變、對方也沒有子可以白吃。 */
+function isCalm(fen) {
+  const me = new Chess(fen);
+  const opp = new Chess(flip(fen));
+  if (me.isCheck() || opp.isCheck() || me.isGameOver()) return false;
+  const moves = me.moves({ verbose: true });
+  return moves.length > 1 && !moves.some((m) => m.captured || m.promotion) && !opp.moves({ verbose: true }).some(takesPiece);
+}
+
+/** 出一題經典理論殘局；時間到了還找不到就回傳 null。 */
+async function generateClassic({ goal, tolerance, color, mixSides, deadline }, engine, signal, onTry) {
+  const [lo, hi] = TOLERANCE[tolerance];
+  const names = Object.keys(TOPICS);
+  let topic, quiz, rotate = 0;
+  for (let tries = 1; Date.now() < deadline; tries++) {
+    signal?.throwIfAborted();
+    if (tries % 200 === 0) await breathe();
+    if (Date.now() >= rotate) { // 先選定主題再找，各主題才會平均出現；太久找不到就換一個
+      topic = pick(names);
+      quiz = goal === 'draw' && mixSides && Math.random() < 0.5; // 見 classics.js 的 isQuiz
+      rotate = Date.now() + 5000;
+    }
+    const userColor = color === 'any' ? pick(['w', 'b']) : color;
+    const other = userColor === 'w' ? 'b' : 'w';
+    const strong = goal === 'win' || quiz ? userColor : other;
+    const turn = TOPICS[topic].first === 'strong' ? strong : pick(['w', 'b']);
+    const fen = placeTopic(topic, strong, turn);
+    if (!fen || !isCalm(fen)) continue;
+    onTry?.(tries);
+
+    const evaluate = async (movetime) => {
+      const { best, lines } = await engine.search({ fen, movetime });
+      return { best, cp: (lines[0]?.cp ?? 0) * (turn === userColor ? 1 : -1) || 0 };
+    };
+    // 錯色象之類的理論和棋，引擎常會給到 +1 左右
+    const fits = (cp) => (goal === 'win' ? cp >= 300 : Math.abs(cp) <= 130);
+    if (!fits((await evaluate(100)).cp)) continue;
+    signal?.throwIfAborted();
+    const { best, cp } = await evaluate(1200);
+    signal?.throwIfAborted();
+    if (!fits(cp)) continue;
+    const puzzle = { fen, goal, userColor, cp, theme: 'classic', topic };
+    if (quiz) return puzzle;
+
+    // 從使用者的第一步算容錯
+    const c = new Chess(fen);
+    if (turn !== userColor) c.move(best);
+    if (c.isGameOver()) continue;
+    const moves = await analyzeMoves(c.fen(), goal, engine, 800);
+    signal?.throwIfAborted();
+    const share = moves.filter((m) => m.keeps).length / moves.length;
+    if (!share || share < lo || share > hi) continue;
+    return { ...puzzle, share };
+  }
+  return null;
+}
+
 /** 出一題。settings: { goal, theme, count, tolerance, color, guess, weights } */
 export async function generate(settings, engine, signal, onTry) {
   const { count } = settings;
@@ -117,6 +175,13 @@ export async function generate(settings, engine, signal, onTry) {
   const mixSides = settings.guess && settings.goal === 'any';
   const [lo, hi] = wanted === 'mate' ? [0, 1] : TOLERANCE[settings.tolerance];
   const deadline = Date.now() + 60000;
+
+  // 「隨機」時大約每 5 題混入一題經典理論；找不到符合容錯的就照常出題
+  if (wanted === 'classic' || (wanted === 'any' && Math.random() < 0.2)) {
+    const limit = wanted === 'any' ? Date.now() + 15000 : deadline;
+    const puzzle = await generateClassic({ ...settings, goal, mixSides, deadline: limit }, engine, signal, onTry);
+    if (puzzle) return puzzle;
+  }
 
   for (let tries = 1; Date.now() < deadline; tries++) {
     signal?.throwIfAborted();

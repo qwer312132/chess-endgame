@@ -19,6 +19,7 @@
 - 取勝題要將殺對手；預設在對手只剩單王、你有后或車時直接判勝。
 - 守和題撐過設定步數，或依規則成和，就算成功。
 - 取勝題走成均勢時，可以按「換邊守和」，從那個局面改執對方，當成新的一題。
+- 「經典理論」依八個主題的規則隨機擺子（關鍵格、方形法則、邊兵、Lucena、Philidor、車對兵、后對七線兵、錯色象），下完才公布主題和重點。類型選「隨機」時約每 5 題混入一題。其中「你子力較多但其實是和棋」的題目只考判斷。
 - 「自訂盤面」可以擺子或貼 FEN，由 Stockfish 判定大優或均勢後開始；結果同樣列入成績。
 - 覺得只是運氣好答對的題目，可以按「加入錯題本」自己加進去。
 - 失敗或大優／均勢判斷錯誤的題目會進錯題本（判斷錯的那次就算下成功也不算連對），之後每 5～10 題隨機穿插一題（符合目前的目標、類型、執色設定），不會標示；連續答對三次會詢問要不要刪除。手動複習不列入成績統計。
@@ -36,5 +37,5 @@
 
 ## 檔案
 
-- `js/generator.js` 出題、`js/evaluate.js` 判定與對手應著、`js/position.js` 自訂盤面檢查、`js/progress.js` 紀錄與錯題本、`js/sync.js` 跨裝置同步、`js/engine.js` Stockfish 包裝、`js/app.js` 畫面與對局流程
+- `js/generator.js` 出題、`js/classics.js` 經典理論主題、`js/evaluate.js` 判定與對手應著、`js/position.js` 自訂盤面檢查、`js/progress.js` 紀錄與錯題本、`js/sync.js` 跨裝置同步、`js/engine.js` Stockfish 包裝、`js/app.js` 畫面與對局流程
 - `vendor/` 第三方元件：Stockfish.js（GPL-3.0）、chess.js（BSD-2-Clause）、cburnett 棋子圖（取自 lichess-org/lila）
