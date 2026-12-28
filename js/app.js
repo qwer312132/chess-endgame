@@ -3,7 +3,7 @@ import { Engine } from './engine.js';
 import { analyzeMoves, chooseReply, judge, posKey } from './evaluate.js';
 import { generate } from './generator.js';
 import {
-  THEMES, GOALS, addMistake, allMistakes, dueMistakes, findMistake, recordResult, removeMistake, summary, weakWeights,
+  THEMES, GOALS, MASTERED, addMistake, allMistakes, findMistake, mistakeTurn, pickMistake, recordResult, removeMistake, summary, weakWeights,
 } from './progress.js';
 import { checkPosition, classify, parseFen, toFen } from './position.js';
 
@@ -51,8 +51,16 @@ function prepare(onTry) {
   return p;
 }
 
+// 穿插的錯題也要符合使用者選的條件
+const fitsSettings = (m) => (settings.goal === 'any' || m.goal === settings.goal)
+  && (['any', 'weak'].includes(settings.theme) || m.theme === settings.theme)
+  && (settings.color === 'any' || m.userColor === settings.color);
+const guessFirst = (puzzle) => settings.guess && settings.goal === 'any' && puzzle.theme !== 'mate';
+
 async function nextPuzzle() {
   leaveGame();
+  const old = mistakeTurn() && pickMistake(game?.fen, fitsSettings);
+  if (old) return start(puzzleOf(old), { guess: guessFirst(old) }); // 不告訴使用者這題做過
   const my = ++ticket;
   game = view = null;
   busy = true;
@@ -65,7 +73,7 @@ async function nextPuzzle() {
     const puzzle = await p.promise;
     if (my !== ticket) return;
     if (pending === p) pending = null;
-    start(puzzle, { guess: settings.guess && settings.goal === 'any' && puzzle.theme !== 'mate' });
+    start(puzzle, { guess: guessFirst(puzzle) });
     prepare();
   } catch (e) {
     if (my !== ticket) return;
@@ -83,6 +91,7 @@ function start(puzzle, { counted = true, review = false, guess = false, prefix =
     review, guessing: guess, slipped: false,
   };
   selected = hintMove = view = edit = null;
+  $('ask').hidden = true;
   busy = false;
   $('analysis').hidden = true;
   if (guess) {
@@ -95,9 +104,9 @@ function start(puzzle, { counted = true, review = false, guess = false, prefix =
 const whoStarts = () => `你執${COLOR[game.userColor]}${game.chess.turn() === game.userColor ? '先走' : '，對手先走'}。`;
 
 function reveal(prefix = '') {
-  const { goal, cp, review } = game;
+  const { goal, cp } = game;
   const hold = Number(settings.hold);
-  const detail = `${prefix}${review ? '錯題複習。' : ''}${whoStarts()}Stockfish 評估 ${formatCp(cp)}。`;
+  const detail = `${prefix}${whoStarts()}Stockfish 評估 ${formatCp(cp)}。`;
   if (goal === 'win') setVerdict('win', '你大優，目標：取勝', detail);
   else setVerdict('draw', '均勢，目標：守和', `${detail}${hold ? `撐過 ${hold} 步不敗就算成功。` : ''}`);
   setStatus('輪到你走。');
@@ -128,23 +137,22 @@ function swapSides(entry) {
   );
 }
 
-function reviewPuzzle(m) {
+const puzzleOf = ({ fen, goal, userColor, cp, share, theme }) => ({ fen, goal, userColor, cp, share, theme });
+function reviewPuzzle(m, guess = false) {
   leaveGame();
-  const { fen, goal, userColor, cp, share, theme } = m;
-  start({ fen, goal, userColor, cp, share, theme }, { review: true });
+  start(puzzleOf(m), { review: true, guess });
 }
 function nextReview() {
   leaveGame();
-  const due = dueMistakes();
-  const m = due.find((x) => x.fen !== game?.fen) ?? due[0];
-  if (m) reviewPuzzle(m);
+  const m = pickMistake(game?.fen) ?? pickMistake();
+  if (m) reviewPuzzle(m, guessFirst(m));
 }
 
 // ---------- 成績 ----------
 function record(ok) {
   if (!game?.counted) return;
   game.counted = false;
-  recordResult(game, ok, game.review);
+  recordResult(game, ok, { review: game.review, lucky: game.saved });
   if (!game.review) {
     stats[game.goal + 'N']++;
     if (ok) { stats[game.goal + 'Ok']++; stats.streak++; } else stats.streak = 0;
@@ -186,10 +194,23 @@ function finish(result) {
   const slip = game.log.find((m) => m.slip);
   const outcome = result.win ? '獲勝' : result.draw ? '和棋' : '輸棋';
   setStatus(`${ok ? '成功' : '失敗'}：${result.text}，${outcome}。${slip ? `失誤在 ${slip.label}。` : ''}`, ok ? 'good' : 'bad');
+  if (ok) offerRemoval();
   addAction('逐步檢討', () => openReplay(slip ? game.log.indexOf(slip) + 1 : game.log.length));
   if (slip && canSwap(slip)) addAction('換邊守和', () => swapSides(slip));
   if (slip) addAction('回到失誤處再下', () => rewindTo(game.log.indexOf(slip)));
   render();
+}
+
+// 連續答對夠多次的錯題，問要不要刪除
+function offerRemoval() {
+  const g = game;
+  const m = findMistake(g);
+  $('ask').hidden = !m || m.streak < MASTERED;
+  if ($('ask').hidden) return;
+  $('ask').textContent = `這題在錯題本裡，已經連續答對 ${m.streak} 次，要刪除嗎？`;
+  const answer = (fn) => () => { fn(); $('ask').hidden = true; renderProgress(); render(); };
+  addAction('刪除', answer(() => removeMistake(g)), $('ask'));
+  addAction('保留', answer(() => addMistake(g)), $('ask')); // 次數歸零，再連對三次才會再問
 }
 
 function checkEnd() {
@@ -311,7 +332,7 @@ function rewindTo(index) {
   game.state = last ? { keeps: last.keeps ?? true } : null;
   selected = hintMove = view = null;
   busy = false;
-  $('analysis').hidden = true;
+  $('analysis').hidden = $('ask').hidden = true;
   setStatus('已退回，輪到你走。');
   render();
 }
@@ -545,16 +566,14 @@ function renderProgress() {
 
   // 錯題本
   const list = allMistakes();
-  const due = dueMistakes().length;
-  $('review').textContent = `複習錯題（${due}）`;
-  $('review').disabled = !due;
+  $('review').textContent = `複習錯題（${list.length}）`;
+  $('review').disabled = !list.length;
   $('book-title').textContent = `錯題本（${list.length}）`;
-  $('book-note').textContent = list.length ? '到期的題目連續答對三次就會移除。' : '失敗的題目會自動存到這裡，隔 1、3、7 天複習。';
+  $('book-note').textContent = list.length ? '每 5～10 題會隨機穿插一題，連續答對三次會問你要不要刪除。' : '失敗的題目會自動存到這裡，之後隨機穿插出現。';
   $('book-rows').replaceChildren(...list.map((m) => {
     const li = document.createElement('li');
-    const days = Math.ceil((m.due - Date.now()) / 86400000);
     const text = document.createElement('span');
-    text.textContent = `${THEMES[m.theme] ?? '其他'}・${GOALS[m.goal]}・${days <= 0 ? '今天可複習' : `${days} 天後`}`;
+    text.textContent = `${THEMES[m.theme] ?? '其他'}・${GOALS[m.goal]}・連對 ${m.streak} 次`;
     li.append(text);
     addAction('練習', () => reviewPuzzle(m), li);
     addAction('刪除', () => { removeMistake(m); renderProgress(); render(); }, li);
@@ -575,10 +594,10 @@ function render() {
   $('guess').hidden = !game?.guessing;
   $('undo').disabled = !has || !game.log.some((m) => m.mine);
   $('custom').disabled = has && busy;
-  const saved = has && findMistake(game);
-  const fresh = saved && saved.step === 0 && saved.due > Date.now();
-  $('save').disabled = !has || !!fresh;
-  $('save').textContent = fresh ? '已在錯題本' : saved ? '重新複習' : '加入錯題本';
+  // 還在下的時候不透露這題是不是錯題
+  const known = has && (game.over || game.saved) && findMistake(game);
+  $('save').disabled = !has || !!(known && !known.streak);
+  $('save').textContent = !known ? '加入錯題本' : known.streak ? '重新計次' : '已在錯題本';
   $('hint').disabled = !myTurn();
   $('show').disabled = !has || busy || game.guessing || shown().isGameOver() || shown().turn() !== game.userColor;
   const fen = has ? shown().fen() : '';
@@ -706,7 +725,7 @@ $('board').addEventListener('pointerdown', (e) => {
 // ---------- 按鈕與設定 ----------
 $('next').onclick = nextPuzzle;
 $('review').onclick = nextReview;
-$('save').onclick = () => { addMistake(game); renderProgress(); render(); };
+$('save').onclick = () => { addMistake(game); game.saved = true; $('ask').hidden = true; renderProgress(); render(); };
 $('custom').onclick = openEditor;
 $('edit-cancel').onclick = closeEditor;
 $('edit-start').onclick = startCustom;
@@ -744,7 +763,6 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') seek(view.i + 1);
 });
 addEventListener('pagehide', leaveGame); // 失誤後直接關掉也要記進錯題本
-addEventListener('visibilitychange', () => { if (!document.hidden) renderProgress(); }); // 跨日後更新到期數
 $('retry').onclick = () => {
   leaveGame();
   const { fen, goal, userColor, cp, share, theme } = game;
