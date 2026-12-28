@@ -117,7 +117,11 @@ function answerGuess(goal) {
   const ok = goal === game.goal;
   game.guessing = false;
   count('guessN', ...(ok ? ['guessOk'] : []));
-  reveal(ok ? '判斷正確！' : '判斷錯誤。');
+  if (!ok) {
+    addMistake(game);
+    game.saved = true; // 判斷錯了，這局下成功也不算連對
+  }
+  reveal(ok ? '判斷正確！' : '判斷錯誤，已放進錯題本。');
   renderProgress();
   render();
   opening();
@@ -537,12 +541,8 @@ function addAction(text, fn, parent = $('status')) {
   parent.append(' ', b);
 }
 function renderProgress() {
-  const part = (name, ok, n) => `${name} ${ok}/${n}`;
-  const stats = totals();
-  $('stats').textContent = [
-    part('取勝', stats.winOk, stats.winN), part('守和', stats.drawOk, stats.drawN),
-    ...(stats.guessN ? [part('判斷', stats.guessOk, stats.guessN)] : []), `連續成功 ${stats.streak}`,
-  ].join('　');
+  const { guessOk, guessN } = totals();
+  $('stats').textContent = guessN ? `判斷正確 ${guessOk}/${guessN}` : '';
 
   // 弱點統計
   const data = summary();
@@ -564,7 +564,7 @@ function renderProgress() {
   $('review').textContent = `複習錯題（${list.length}）`;
   $('review').disabled = !list.length;
   $('book-title').textContent = `錯題本（${list.length}）`;
-  $('book-note').textContent = list.length ? '每 5～10 題會隨機穿插一題，連續答對三次會問你要不要刪除。' : '失敗的題目會自動存到這裡，之後隨機穿插出現。';
+  $('book-note').textContent = list.length ? '每 5～10 題會隨機穿插一題，連續答對三次會問你要不要刪除。' : '失敗或判斷錯誤的題目會自動存到這裡，之後隨機穿插出現。';
   $('book-rows').replaceChildren(...list.map((m) => {
     const li = document.createElement('li');
     const text = document.createElement('span');

@@ -53,7 +53,7 @@ export function mistakeTurn() {
   return now;
 }
 
-/** 記錄一題的結果。lucky：使用者這局自己按了加入錯題本，答對也不算數。 */
+/** 記錄一題的結果。lucky：這局判斷錯誤或使用者自己按了加入錯題本，答對也不算連對。 */
 export function recordResult(puzzle, ok, { review = false, lucky = false } = {}) {
   const { goal, theme } = puzzle;
   history.push({ t: Date.now(), theme, goal, ok, ...(review && { review: true }) });
@@ -88,8 +88,6 @@ export function count(...keys) {
 export function totals() {
   const out = pickCounts();
   for (const c of Object.values(counts)) for (const k of COUNTS) out[k] += c[k];
-  const played = history.filter((h) => !h.review);
-  out.streak = played.length - 1 - played.findLastIndex((h) => !h.ok);
   return out;
 }
 
