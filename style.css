@@ -71,6 +71,10 @@ button:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visib
 .field { display: grid; gap: 3px; font-size: .85rem; color: var(--muted); }
 .field input { font: inherit; font-size: 1rem; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; width: 100%; }
 .edit-msg { min-height: 1.6em; color: var(--bad); margin-bottom: 8px; }
+.steps { margin: 8px 0; padding-left: 1.4em; font-size: .92rem; }
+.steps li { margin: 4px 0; }
+#sync .field, #sync .actions { margin-top: 8px; }
+#sync .bad { color: var(--bad); }
 .ask .link { margin-left: 6px; }
 .moves .link { color: inherit; text-decoration: none; }
 .moves .now { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }

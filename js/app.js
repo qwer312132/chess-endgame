@@ -3,8 +3,9 @@ import { Engine } from './engine.js';
 import { analyzeMoves, chooseReply, judge, posKey } from './evaluate.js';
 import { generate } from './generator.js';
 import {
-  THEMES, GOALS, MASTERED, addMistake, allMistakes, findMistake, mistakeTurn, pickMistake, recordResult, removeMistake, summary, weakWeights,
+  THEMES, GOALS, MASTERED, addMistake, allMistakes, count, findMistake, mistakeTurn, pickMistake, recordResult, removeMistake, summary, totals, weakWeights,
 } from './progress.js';
+import { connect, disconnect, onSync, syncNow, syncState } from './sync.js';
 import { checkPosition, classify, parseFen, toFen } from './position.js';
 
 const $ = (id) => document.getElementById(id);
@@ -20,7 +21,6 @@ const save = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); }
 const settings = load('settings', {
   goal: 'any', theme: 'any', count: 'small', tolerance: 'any', color: 'any', hold: '15', instant: true, resign: true, guess: true,
 });
-const stats = load('stats', { winOk: 0, winN: 0, drawOk: 0, drawN: 0, streak: 0, guessOk: 0, guessN: 0 });
 
 // ---------- 狀態 ----------
 const playEngine = new Engine();
@@ -116,9 +116,7 @@ function answerGuess(goal) {
   if (!game?.guessing) return;
   const ok = goal === game.goal;
   game.guessing = false;
-  stats.guessN++;
-  if (ok) stats.guessOk++;
-  save('stats', stats);
+  count('guessN', ...(ok ? ['guessOk'] : []));
   reveal(ok ? '判斷正確！' : '判斷錯誤。');
   renderProgress();
   render();
@@ -153,11 +151,7 @@ function record(ok) {
   if (!game?.counted) return;
   game.counted = false;
   recordResult(game, ok, { review: game.review, lucky: game.saved });
-  if (!game.review) {
-    stats[game.goal + 'N']++;
-    if (ok) { stats[game.goal + 'Ok']++; stats.streak++; } else stats.streak = 0;
-    save('stats', stats);
-  }
+  if (!game.review) count(`${game.goal}N`, ...(ok ? [`${game.goal}Ok`] : []));
   renderProgress();
 }
 // 看了提示或解答就不能再算成功；已經失誤的話直接記為失敗
@@ -544,6 +538,7 @@ function addAction(text, fn, parent = $('status')) {
 }
 function renderProgress() {
   const part = (name, ok, n) => `${name} ${ok}/${n}`;
+  const stats = totals();
   $('stats').textContent = [
     part('取勝', stats.winOk, stats.winN), part('守和', stats.drawOk, stats.drawN),
     ...(stats.guessN ? [part('判斷', stats.guessOk, stats.guessN)] : []), `連續成功 ${stats.streak}`,
@@ -790,6 +785,36 @@ for (const el of $('settings').querySelectorAll('[name]')) {
   };
 }
 
+// ---------- 跨裝置同步 ----------
+function renderSync() {
+  const { kind, text, repo } = syncState();
+  const on = kind !== 'off';
+  $('sync-title').textContent = `手機與電腦同步${{ off: '', busy: '（同步中）', ok: '（已同步）', offline: '（離線）', error: '（需要處理）' }[kind]}`;
+  $('sync-setup').hidden = on;
+  $('sync-on').hidden = !on;
+  $('sync-state').textContent = {
+    off: '', busy: '同步中…', ok: `${text} 已同步。`, offline: '目前連不上 GitHub，紀錄先存在這台，連上後會自動補傳。', error: text,
+  }[kind];
+  $('sync-state').className = kind === 'error' ? 'bad' : '';
+  $('sync-where').textContent = on ? `紀錄存放在 ${repo}` : '';
+  $('sync-now').disabled = kind === 'busy';
+  if (kind === 'ok') renderProgress();
+}
+onSync(renderSync);
+$('sync-start').onclick = async () => {
+  $('sync-start').disabled = true;
+  $('sync-msg').textContent = '';
+  try {
+    await connect($('sync-repo').value, $('sync-token').value);
+    $('sync-token').value = '';
+  } catch (e) { $('sync-msg').textContent = e.message; }
+  $('sync-start').disabled = false;
+};
+$('sync-now').onclick = syncNow;
+$('sync-stop').onclick = disconnect;
+renderSync();
+syncNow();
+
 // 手機上先收起設定，讓棋盤和按鈕留在第一屏
 if (matchMedia('(max-width: 860px)').matches) $('settings').open = false;
 navigator.serviceWorker?.register('sw.js').catch(() => {});
@@ -798,4 +823,4 @@ renderProgress();
 nextPuzzle();
 
 // 供自動測試使用
-window.trainer = { get game() { return game; }, get busy() { return busy; }, get view() { return view; }, get edit() { return edit; }, start, userMove, settings, stats };
+window.trainer = { get game() { return game; }, get busy() { return busy; }, get view() { return view; }, get edit() { return edit; }, start, userMove, settings };

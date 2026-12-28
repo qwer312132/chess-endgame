@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- 只允許載入同一個網站的檔案，不會連到任何外部伺服器 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'">
+<!-- 只載入同一個網站的檔案；唯一能連的外部位址是 GitHub API，只用來同步紀錄 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api.github.com">
 <title>殘局訓練器</title>
 <link rel="icon" href="vendor/pieces/wK.svg">
 <link rel="manifest" href="manifest.webmanifest">
@@ -110,6 +110,27 @@
       <label class="check"><input type="checkbox" name="instant"> 失誤時立刻告訴我</label>
       <label class="check"><input type="checkbox" name="resign"> 對手只剩單王、我有后或車時直接判勝</label>
       <p class="muted">出題條件從下一題開始生效。</p>
+    </details>
+
+    <details id="sync">
+      <summary id="sync-title">手機與電腦同步</summary>
+      <div id="sync-setup">
+        <p class="muted">錯題本和成績會存到你自己的私人 GitHub repo，每台裝置各設定一次。原有紀錄會合併，不會被蓋掉。</p>
+        <ol class="steps">
+          <li><a href="https://github.com/new?name=chess-endgame-data&amp;visibility=private" target="_blank" rel="noopener">建立私人 repo</a>，確認選的是 Private。</li>
+          <li><a href="https://github.com/settings/personal-access-tokens/new?name=chess-endgame&amp;expires_in=none&amp;contents=write" target="_blank" rel="noopener">產生金鑰</a>：Repository access 選 Only select repositories，只勾剛才的 repo；Permissions 的 Contents 要是 Read and write。</li>
+          <li>把兩樣填在下面。</li>
+        </ol>
+        <label class="field">repo（帳號/名稱） <input id="sync-repo" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="帳號/chess-endgame-data"></label>
+        <label class="field">金鑰 <input id="sync-token" type="password" autocomplete="off" placeholder="github_pat_…"></label>
+        <p id="sync-msg" class="edit-msg" role="status" aria-live="polite"></p>
+        <button id="sync-start" class="primary">開始同步</button>
+      </div>
+      <div id="sync-on" hidden>
+        <p id="sync-state" role="status" aria-live="polite"></p>
+        <p id="sync-where" class="muted"></p>
+        <div class="actions"><button id="sync-now">立即同步</button><button id="sync-stop">停止同步並移除金鑰</button></div>
+      </div>
     </details>
   </section>
 </main>

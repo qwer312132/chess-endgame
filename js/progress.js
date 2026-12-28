@@ -1,4 +1,4 @@
-// 練習紀錄：每題結果、弱點統計、錯題本。全部存在這台裝置的 localStorage。
+// 練習紀錄：每題結果、弱點統計、錯題本。存在這台裝置的 localStorage，有設定同步時由 sync.js 和其他裝置合併。
 export const THEMES = { pawn: '兵殘局', rook: '車殘局', minor: '輕子殘局', queen: '后殘局', mixed: '不同子力', mate: '基本將殺' };
 export const GOALS = { win: '取勝', draw: '守和' };
 export const MASTERED = 3; // 連續答對幾次後，詢問要不要從錯題本刪除
@@ -8,31 +8,37 @@ const read = (key) => {
 };
 const write = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* 存不了就只留在記憶體 */ } };
 
-const history = read('history');
+let changed = () => {};
+/** 紀錄有變動、該上傳時呼叫 fn。 */
+export const onRecordsChanged = (fn) => { changed = fn; };
+
+let history = read('history');
 // 舊版以日期排程，step 是已答對次數
-let book = read('book').map(({ step, due, ...m }) => ({ ...m, streak: m.streak ?? step ?? 0 }));
+// at 是最後修改時間，合併時以較新的為準；刪除的題目留一筆 gone，別台才知道要跟著刪
+let book = read('book').map(({ step, due, ...m }) => ({ ...m, ...(!m.gone && { streak: m.streak ?? step ?? 0 }), at: m.at ?? 0 }));
 
 const same = (a, b) => a.fen === b.fen && a.goal === b.goal;
-
-export const allMistakes = () => [...book];
-export function removeMistake(m) {
-  book = book.filter((x) => !same(x, m));
+const entry = (p) => book.find((m) => same(m, p));
+function putEntry(m) {
+  const at = Math.max(Date.now(), (entry(m)?.at ?? 0) + 1);
+  book = [...book.filter((x) => !same(x, m)), { ...m, at }];
   write('book', book);
+  changed();
 }
 
-export const findMistake = (p) => book.find((m) => same(m, p));
+export const allMistakes = () => book.filter((m) => !m.gone);
+export const removeMistake = ({ fen, goal }) => putEntry({ fen, goal, gone: true });
+export const findMistake = (p) => allMistakes().find((m) => same(m, p));
 
 /** 放進錯題本；已經在裡面就把連續答對次數歸零。 */
 export function addMistake({ fen, goal, userColor, cp, share, theme }) {
-  removeMistake({ fen, goal });
-  book.push({ fen, goal, userColor, cp, share, theme, streak: 0 });
-  write('book', book);
+  putEntry({ fen, goal, userColor, cp, share, theme, streak: 0 });
   navigator.storage?.persist?.().catch(() => {}); // 請瀏覽器不要自動清掉紀錄
 }
 
 /** 隨機挑一題錯題，避開剛做過的；沒有符合的就回傳 undefined。 */
 export function pickMistake(skipFen, fits = () => true) {
-  const list = book.filter((m) => m.fen !== skipFen && fits(m));
+  const list = allMistakes().filter((m) => m.fen !== skipFen && fits(m));
   return list[Math.floor(Math.random() * list.length)];
 }
 
@@ -56,10 +62,75 @@ export function recordResult(puzzle, ok, { review = false, lucky = false } = {})
 
   const old = findMistake(puzzle);
   if (!ok) addMistake(puzzle);
-  else if (old && !lucky) {
-    old.streak++;
-    write('book', book);
+  else if (old && !lucky) putEntry({ ...old, streak: old.streak + 1 });
+  changed();
+}
+
+// ---------- 總成績 ----------
+// 每台裝置只加自己的那一份，合併時才不會重複計算
+const COUNTS = ['winOk', 'winN', 'drawOk', 'drawN', 'guessOk', 'guessN'];
+const readObject = (key) => {
+  try { const v = JSON.parse(localStorage.getItem(key)); return v && typeof v === 'object' ? v : null; } catch { return null; }
+};
+let [device] = read('device');
+if (!device) {
+  device = Math.random().toString(36).slice(2, 12);
+  write('device', [device]);
+}
+const pickCounts = (c) => Object.fromEntries(COUNTS.map((k) => [k, Number(c?.[k]) || 0]));
+let counts = readObject('counts') ?? { [device]: pickCounts(readObject('stats')) }; // 舊版存在 stats
+
+export function count(...keys) {
+  counts[device] ??= pickCounts();
+  for (const k of keys) counts[device][k]++;
+  write('counts', counts);
+}
+export function totals() {
+  const out = pickCounts();
+  for (const c of Object.values(counts)) for (const k of COUNTS) out[k] += c[k];
+  const played = history.filter((h) => !h.review);
+  out.streak = played.length - 1 - played.findLastIndex((h) => !h.ok);
+  return out;
+}
+
+// ---------- 合併 ----------
+const byKey = (key) => (a, b) => (key(a) < key(b) ? -1 : 1);
+const historyKey = (h) => `${h.t}|${h.theme}|${h.goal}`;
+const bookKey = (m) => `${m.fen}|${m.goal}`;
+// 固定欄位順序，兩台合併出來的檔案才會一模一樣，不會互相一直重傳
+const tidy = ({ fen, goal, userColor, cp, share, theme, streak, at, gone }) => (
+  gone ? { fen, goal, at, gone } : { fen, goal, userColor, cp, share, theme, streak, at });
+const newer = (a, b) => {
+  if (a.at !== b.at) return a.at > b.at ? a : b;
+  if (a.streak !== b.streak) return (a.streak ?? 0) < (b.streak ?? 0) ? a : b;
+  return JSON.stringify(a) < JSON.stringify(b) ? a : b;
+};
+
+/** 把另一份紀錄併進來並存檔，回傳合併後的完整紀錄；格式不認得就回傳 null，什麼都不改。 */
+export function mergeRecords(remote) {
+  const r = remote ?? { v: 1, history: [], book: [], counts: {} };
+  if (r.v !== 1 || !Array.isArray(r.history) || !Array.isArray(r.book) || !r.counts || typeof r.counts !== 'object') return null;
+
+  const events = new Map([...r.history, ...history].map((h) => [historyKey(h), h]));
+  history = [...events.values()].sort((a, b) => a.t - b.t || byKey(historyKey)(a, b)).slice(-2000);
+
+  const entries = new Map();
+  for (const m of [...r.book, ...book].map(tidy)) {
+    const k = bookKey(m);
+    entries.set(k, entries.has(k) ? newer(entries.get(k), m) : m);
   }
+  book = [...entries.values()].sort(byKey(bookKey));
+
+  const devices = [...new Set([...Object.keys(r.counts), ...Object.keys(counts)])].sort();
+  counts = Object.fromEntries(devices.map((d) => {
+    const [a, b] = [pickCounts(r.counts[d]), pickCounts(counts[d])];
+    return [d, Object.fromEntries(COUNTS.map((k) => [k, Math.max(a[k], b[k])]))]; // 只會增加，取大的就是較新的
+  }));
+
+  write('history', history);
+  write('book', book);
+  write('counts', counts);
+  return { v: 1, history, book, counts };
 }
 
 /** { pawn: { win: { ok, n }, draw: { ok, n } }, ... }，不含手動複習（同一題重做會讓數字失真）。 */
