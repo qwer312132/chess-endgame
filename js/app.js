@@ -73,7 +73,7 @@ async function nextPuzzle() {
   }
 }
 
-function start(puzzle, { counted = true, review = false, guess = false } = {}) {
+function start(puzzle, { counted = true, review = false, guess = false, prefix = '' } = {}) {
   ticket++;
   game = {
     ...puzzle, chess: new Chess(puzzle.fen), log: [], over: null, state: null,
@@ -86,7 +86,7 @@ function start(puzzle, { counted = true, review = false, guess = false } = {}) {
   if (guess) {
     setVerdict('', '你覺得這個局面是？', `你執${COLOR[puzzle.userColor]}先走。判斷完再開始下。`);
     setStatus('');
-  } else reveal();
+  } else reveal(prefix);
   render();
 }
 
@@ -109,6 +109,18 @@ function answerGuess(goal) {
   reveal(ok ? '判斷正確！' : '判斷錯誤。');
   renderProgress();
   render();
+}
+
+// 大優走成均勢後，那個局面輪到對手走，正好是一道守和題：換邊讓使用者親自守守看
+const canSwap = (entry) => game.goal === 'win' && game.theme !== 'mate' && entry.cp != null && Math.abs(entry.cp) <= 100;
+function swapSides(entry) {
+  leaveGame();
+  const c = new Chess(entry.fenBefore);
+  c.move(entry.uci);
+  start(
+    { fen: c.fen(), goal: 'draw', userColor: c.turn(), cp: entry.cp ? -entry.cp : 0, theme: game.theme },
+    { prefix: `換邊守和：${entry.san} 之後其實已經是均勢，換你守守看。` },
+  );
 }
 
 function reviewPuzzle(m) {
@@ -170,6 +182,7 @@ function finish(result) {
   const outcome = result.win ? '獲勝' : result.draw ? '和棋' : '輸棋';
   setStatus(`${ok ? '成功' : '失敗'}：${result.text}，${outcome}。${slip ? `失誤在 ${slip.label}。` : ''}`, ok ? 'good' : 'bad');
   addAction('逐步檢討', () => openReplay(slip ? game.log.indexOf(slip) + 1 : game.log.length));
+  if (slip && canSwap(slip)) addAction('換邊守和', () => swapSides(slip));
   if (slip) addAction('回到失誤處再下', () => rewindTo(game.log.indexOf(slip)));
   render();
 }
@@ -226,6 +239,7 @@ async function userMove(from, to, promotion) {
     if (slipNow && settings.instant) {
       setStatus(slipText(entry, verdict), 'bad');
       addAction('悔棋再試', () => rewindTo(g.log.indexOf(entry)));
+      if (canSwap(entry)) addAction('換邊守和', () => swapSides(entry));
       addAction('對手如何懲罰', () => showLine(entry, 'punish'));
       addAction('正確走法', () => showLine(entry, 'right'));
     } else setStatus(g.slipped && settings.instant ? '輪到你走（這題已失誤，可以悔棋）。' : '輪到你走。');
@@ -386,6 +400,7 @@ function renderViewer() {
   const entry = i ? game.log[i - 1] : null;
   if (entry?.slip) {
     $('viewer-note').textContent = `失誤！評估 ${formatCp(known(i - 1))} → ${entry.cp == null ? '和棋' : formatCp(entry.cp)}`;
+    if (canSwap(entry)) addAction('換邊守和', () => swapSides(entry), $('viewer-actions'));
     addAction('對手如何懲罰', () => showLine(entry, 'punish'), $('viewer-actions'));
     addAction('正確走法', () => showLine(entry, 'right'), $('viewer-actions'));
   } else $('viewer-note').textContent = `評估 ${formatCp(known(i))}（以你的角度）`;
