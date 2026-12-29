@@ -107,8 +107,9 @@ export function placeTopic(topic, strong, turn) {
 }
 
 const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9 };
-/** 只考判斷的題目：使用者子力較多，但其實是和棋。下起來沒有輸的風險，判斷完就結束。 */
+/** 只考判斷的題目：使用者劣勢，或子力較多但其實是和棋（下起來沒有輸的風險）。判斷完就結束。 */
 export function isQuiz({ theme, goal, fen, userColor }) {
+  if (goal === 'loss') return true;
   if (theme !== 'classic' || goal !== 'draw') return false;
   let diff = 0;
   for (const ch of fen.split(' ')[0]) {

@@ -44,7 +44,8 @@
     <div id="verdict" class="verdict">
       <strong id="verdict-title">準備中</strong>
       <span id="verdict-detail"></span>
-      <div id="guess" class="actions" hidden><button id="guess-win">我大優</button><button id="guess-draw">均勢</button></div>
+      <div id="guess" class="actions" hidden><button id="guess-win">我大優</button><button id="guess-draw">均勢</button><button id="guess-loss">我劣勢</button></div>
+      <div id="trade" class="actions" hidden><button id="trade-yes">該兌</button><button id="trade-no">不該兌</button></div>
     </div>
 
     <div id="status" class="status" role="status" aria-live="polite"></div>
@@ -86,7 +87,7 @@
     <details>
       <summary>弱點統計</summary>
       <table>
-        <thead><tr><th>類型</th><th>取勝</th><th>守和</th></tr></thead>
+        <thead><tr><th>類型</th><th>取勝</th><th>守和</th><th>判斷</th></tr></thead>
         <tbody id="weak-rows"></tbody>
       </table>
       <p id="weak-note" class="muted"></p>
@@ -98,7 +99,7 @@
         <label>目標
           <select name="goal"><option value="any">隨機</option><option value="win">我大優，要取勝</option><option value="draw">均勢，要守和</option></select></label>
         <label>類型
-          <select name="theme"><option value="any">隨機</option><option value="weak">加強弱點</option><option value="pawn">兵殘局</option><option value="rook">車殘局</option><option value="minor">輕子殘局</option><option value="queen">后殘局</option><option value="mixed">不同子力</option><option value="classic">經典理論</option><option value="mate">基本將殺</option></select></label>
+          <select name="theme"><option value="any">隨機</option><option value="weak">加強弱點</option><option value="pawn">兵殘局</option><option value="rook">車殘局</option><option value="minor">輕子殘局</option><option value="queen">后殘局</option><option value="mixed">不同子力</option><option value="classic">經典理論</option><option value="trade">該不該兌</option><option value="mate">基本將殺</option></select></label>
         <label>容錯
           <select name="tolerance"><option value="any">不限</option><option value="easy">寬：過半走法可行</option><option value="medium">中：20–50% 可行</option><option value="hard">窄：不到 20% 可行</option></select></label>
         <label>我執
@@ -106,7 +107,7 @@
         <label>守和要撐
           <select name="hold"><option value="15">15 步</option><option value="25">25 步</option><option value="0">直到規則和棋</option></select></label>
       </div>
-      <label class="check"><input type="checkbox" name="guess"> 先讓我判斷大優或均勢（目標選「隨機」時）</label>
+      <label class="check"><input type="checkbox" name="guess"> 先讓我判斷大優、均勢或劣勢（目標選「隨機」時）</label>
       <label class="check"><input type="checkbox" name="instant"> 失誤時立刻告訴我</label>
       <label class="check"><input type="checkbox" name="resign"> 對手只剩單王、我有后或車時直接判勝</label>
       <p class="muted">出題條件從下一題開始生效。</p>

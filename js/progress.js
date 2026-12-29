@@ -1,6 +1,8 @@
 // 練習紀錄：每題結果、弱點統計、錯題本。存在這台裝置的 localStorage，有設定同步時由 sync.js 和其他裝置合併。
-export const THEMES = { pawn: '兵殘局', rook: '車殘局', minor: '輕子殘局', queen: '后殘局', mixed: '不同子力', classic: '經典理論', mate: '基本將殺' };
-export const GOALS = { win: '取勝', draw: '守和' };
+import { TOPICS } from './classics.js';
+
+export const THEMES = { pawn: '兵殘局', rook: '車殘局', minor: '輕子殘局', queen: '后殘局', mixed: '不同子力', classic: '經典理論', trade: '該不該兌', mate: '基本將殺' };
+export const GOALS = { win: '取勝', draw: '守和', loss: '劣勢' }; // 劣勢題只考判斷
 export const MASTERED = 3; // 連續答對幾次後，詢問要不要從錯題本刪除
 
 const read = (key) => {
@@ -56,8 +58,8 @@ export const removeMistake = ({ fen, goal }) => putEntry({ fen, goal, gone: true
 export const findMistake = (p) => allMistakes().find((m) => same(m, p));
 
 /** 放進錯題本；已經在裡面就把連續答對次數歸零。 */
-export function addMistake({ fen, goal, userColor, cp, share, theme, topic }) {
-  putEntry({ fen, goal, userColor, cp, share, theme, topic, streak: 0 });
+export function addMistake({ fen, goal, userColor, cp, share, theme, topic, trade }) {
+  putEntry({ fen, goal, userColor, cp, share, theme, topic, trade, streak: 0 });
   navigator.storage?.persist?.().catch(() => {}); // 請瀏覽器不要自動清掉紀錄
 }
 
@@ -78,13 +80,38 @@ export function mistakeTurn() {
   return now;
 }
 
+// 對局結果和判斷各留 2000 筆，判斷再多也不會把對局結果擠掉
+const isGuess = (h) => !!h.guess;
+function cap(list) {
+  const keep = new Set([true, false].flatMap((g) => list.filter((h) => isGuess(h) === g).slice(-2000)));
+  return list.filter((h) => keep.has(h));
+}
+function log({ theme, topic, goal }, ok, flags) {
+  let t = Date.now();
+  while (history.some((h) => h.t === t)) t++; // 舊版以時間、類型、目標區分紀錄，同一毫秒的會被當成同一筆
+  history = cap([...history, { t, theme, ...(topic && { topic }), goal, ok, ...flags }]);
+  write('history', history);
+}
+
+/** 記錄一次判斷。手動複習只算進總數，不列入各類型的統計。這裡不觸發上傳，等這題結束再一起傳。 */
+export function recordGuess(puzzle, ok, { review = false } = {}) {
+  count('guessN', ...(ok ? ['guessOk'] : []));
+  if (!review) log(puzzle, ok, { guess: true, review: true }); // 標成 review，舊版的統計才會略過
+}
+
+/** 記錄一次該不該兌的回答，和局面判斷分開統計，也不算進判斷總數。 */
+export function recordTrade(puzzle, ok, { review = false } = {}) {
+  if (!review) log({ ...puzzle, goal: 'trade' }, ok, { guess: true, review: true });
+}
+
 /** 記錄一題的結果。lucky：這局判斷錯誤或使用者自己按了加入錯題本，答對也不算連對。 */
 export function recordResult(puzzle, ok, { review = false, lucky = false } = {}) {
-  const { goal, theme } = puzzle;
-  history.push({ t: Date.now(), theme, goal, ok, ...(review && { review: true }) });
-  if (history.length > 2000) history.splice(0, history.length - 2000);
-  write('history', history);
+  log(puzzle, ok, review && { review: true });
+  recordQuiz(puzzle, ok, { lucky });
+}
 
+/** 只更新錯題本。只考判斷的題目用這個，成績已經由 recordGuess 記了。 */
+export function recordQuiz(puzzle, ok, { lucky = false } = {}) {
   const old = findMistake(puzzle);
   if (!ok) addMistake(puzzle);
   else if (old && !lucky) putEntry({ ...old, streak: old.streak + 1 });
@@ -118,10 +145,10 @@ export function totals() {
 
 // ---------- 合併 ----------
 const byKey = (key) => (a, b) => (key(a) < key(b) ? -1 : 1);
-const historyKey = (h) => `${h.t}|${h.theme}|${h.goal}`;
+const historyKey = (h) => `${h.t}|${h.theme}|${h.goal}${isGuess(h) ? '|guess' : ''}`;
 // 固定欄位順序，兩台合併出來的檔案才會一模一樣，不會互相一直重傳
-const tidy = ({ fen, goal, userColor, cp, share, theme, topic, streak, at, gone }) => (
-  gone ? { fen, goal, at, gone } : { fen, goal, userColor, cp, share, theme, topic, streak, at });
+const tidy = ({ fen, goal, userColor, cp, share, theme, topic, trade, streak, at, gone }) => (
+  gone ? { fen, goal, at, gone } : { fen, goal, userColor, cp, share, theme, topic, trade, streak, at });
 
 /** 把另一份紀錄併進來並存檔，回傳合併後的完整紀錄；格式不認得就回傳 null，什麼都不改。 */
 export function mergeRecords(remote) {
@@ -129,7 +156,7 @@ export function mergeRecords(remote) {
   if (r.v !== 1 || !Array.isArray(r.history) || !Array.isArray(r.book) || !r.counts || typeof r.counts !== 'object') return null;
 
   const events = new Map([...r.history, ...history].map((h) => [historyKey(h), h]));
-  history = [...events.values()].sort((a, b) => a.t - b.t || byKey(historyKey)(a, b)).slice(-2000);
+  history = cap([...events.values()].sort((a, b) => a.t - b.t || byKey(historyKey)(a, b)));
 
   book = dedupe([...r.book, ...book].map(tidy)).sort(byKey(bookKey));
 
@@ -145,24 +172,47 @@ export function mergeRecords(remote) {
   return { v: 1, history, book, counts };
 }
 
-/** { pawn: { win: { ok, n }, draw: { ok, n } }, ... }，不含手動複習（同一題重做會讓數字失真）。 */
-export function summary() {
+const blank = () => ({ ok: 0, n: 0 });
+/**
+ * 依類型（by = 'theme'）或經典理論主題（by = 'topic'）統計：
+ * { pawn: { win: { ok, n }, draw, guess, judged: { win, draw, loss, trade } }, ... }，
+ * judged 是把 guess 依正確答案拆開；其中 trade 是該不該兌的回答，不算在 guess 裡。
+ * 不含手動複習（同一題重做會讓數字失真）。
+ */
+export function summary(by = 'theme') {
   const out = {};
-  for (const t of Object.keys(THEMES)) out[t] = { win: { ok: 0, n: 0 }, draw: { ok: 0, n: 0 } };
+  for (const k of Object.keys(by === 'topic' ? TOPICS : THEMES)) {
+    out[k] = { win: blank(), draw: blank(), guess: blank(), judged: { win: blank(), draw: blank(), loss: blank(), trade: blank() } };
+  }
   for (const h of history) {
-    const c = out[h.theme]?.[h.goal];
-    if (!c || h.review) continue;
-    c.n++;
-    if (h.ok) c.ok++;
+    const c = out[h[by]];
+    if (!c) continue;
+    for (const x of isGuess(h) ? [h.goal !== 'trade' && c.guess, c.judged[h.goal]] : [!h.review && c[h.goal]]) {
+      if (!x) continue;
+      x.n++;
+      if (h.ok) x.ok++;
+    }
   }
   return out;
 }
 
-/** 出題權重：失敗率越高越常出現；題數少時當作一半一半，避免一兩題就定生死。 */
+// 出題權重：失敗率越高越常出現；題數少時當作一半一半，避免一兩題就定生死
+function weigh(...cells) {
+  const [ok, n] = ['ok', 'n'].map((k) => cells.reduce((t, c) => t + c[k], 0));
+  return ((n - ok + 1) / (n + 2)) ** 2;
+}
+/** 各類型、各目標的出題權重；下錯和判斷錯都算失敗，劣勢題只有判斷。 */
 export function weakWeights() {
   const s = summary();
-  return Object.keys(THEMES).filter((t) => t !== 'mate').flatMap((theme) => ['win', 'draw'].map((goal) => {
-    const { ok, n } = s[theme][goal];
-    return { theme, goal, weight: ((n - ok + 1) / (n + 2)) ** 2 };
-  }));
+  return Object.keys(THEMES).filter((t) => t !== 'mate').flatMap((theme) => {
+    const { win, draw, judged } = s[theme];
+    return [
+      { theme, goal: 'win', weight: weigh(win, judged.win, judged.trade) },
+      { theme, goal: 'draw', weight: weigh(draw, judged.draw, judged.trade) },
+      ...(theme === 'trade' ? [] : [{ theme, goal: 'loss', weight: weigh(judged.loss) }]), // 兌子題沒有劣勢的
+    ];
+  });
 }
+/** 經典理論各主題的出題權重。 */
+export const topicWeights = () => Object.entries(summary('topic'))
+  .map(([topic, { win, draw, guess }]) => ({ topic, weight: weigh(win, draw, guess) }));

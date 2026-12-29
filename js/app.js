@@ -5,7 +5,8 @@ import { TOPICS, isQuiz } from './classics.js';
 import { generate } from './generator.js';
 import { pickOpener } from './openers.js';
 import {
-  THEMES, GOALS, MASTERED, addMistake, allMistakes, count, findMistake, mateKind, mistakeTurn, pickMistake, recordResult, removeMistake, summary, totals, weakWeights,
+  THEMES, GOALS, MASTERED, addMistake, allMistakes, count, findMistake, mateKind, mistakeTurn, pickMistake, recordGuess, recordQuiz, recordResult, recordTrade, removeMistake,
+  summary, topicWeights, totals, weakWeights,
 } from './progress.js';
 import { connect, disconnect, onSync, syncNow, syncState } from './sync.js';
 import { checkPosition, classify, parseFen, toFen } from './position.js';
@@ -47,7 +48,7 @@ function prepare(onTry) {
   }
   pending?.abort.abort();
   const p = { key: genKey(), abort: new AbortController(), onTry };
-  p.promise = generate({ ...settings, weights: weakWeights() }, genEngine, p.abort.signal, (n) => p.onTry?.(n));
+  p.promise = generate({ ...settings, weights: weakWeights(), topicWeights: topicWeights() }, genEngine, p.abort.signal, (n) => p.onTry?.(n));
   p.promise.catch(() => { p.failed = true; });
   pending = p;
   return p;
@@ -76,6 +77,7 @@ async function nextPuzzle() {
   if (old) return start(puzzleOf(old), { guess: guessFirst(old) }); // 不告訴使用者這題做過
   const my = ++ticket;
   game = view = null;
+  renderWeak();
   busy = true;
   $('analysis').hidden = true;
   setVerdict('', '出題中', '正在尋找符合條件的局面');
@@ -97,11 +99,13 @@ async function nextPuzzle() {
 }
 
 function start(puzzle, { counted = true, review = false, guess = false, prefix = '' } = {}) {
+  guess ||= puzzle.goal === 'loss'; // 劣勢題只能考判斷，重練也一樣
+  if (puzzle.topic !== game?.topic) { game = null; renderWeak(); } // 補上前一題沒更新的統計，見 renderWeak
   ticket++;
   game = {
     ...puzzle, chess: new Chess(puzzle.fen), log: [], over: null, state: null,
     counted, // 這局是否還會列入成績
-    review, guessing: guess, slipped: false,
+    review, guessing: guess, asking: !!puzzle.trade, slipped: false, // asking：還沒回答該不該兌
   };
   selected = hintMove = view = edit = null;
   $('ask').hidden = true;
@@ -110,7 +114,7 @@ function start(puzzle, { counted = true, review = false, guess = false, prefix =
   if (guess) {
     setVerdict('', '你覺得這個局面是？', `${whoStarts()}判斷完再開始下。`);
     setStatus('');
-  } else reveal(prefix);
+  } else begin(prefix);
   render();
   if (!guess) opening();
 }
@@ -121,38 +125,66 @@ function reveal(prefix = '') {
   const hold = Number(settings.hold);
   const detail = `${prefix}${whoStarts()}Stockfish 評估 ${formatCp(cp)}。`;
   if (goal === 'win') setVerdict('win', '你大優，目標：取勝', detail);
+  else if (goal === 'loss') setVerdict('loss', '你劣勢，正常下會輸', detail);
   else setVerdict('draw', '均勢，目標：守和', `${detail}${hold ? `撐過 ${hold} 步不敗就算成功。` : ''}`);
   setStatus('輪到你走。');
+}
+
+/** 公布目標；兌子題接著問該不該兌。 */
+function begin(prefix) {
+  reveal(prefix);
+  if (!game.asking) return;
+  setVerdict($('verdict').classList[1], $('verdict-title').textContent, $('verdict-detail').textContent + `現在可以用 ${game.trade.san} 兌子，該不該兌？`);
+  setStatus('');
+}
+
+function answerTrade(yes) {
+  if (!game?.asking || game.guessing) return;
+  const { goal, trade: { san, should } } = game;
+  const ok = yes === should;
+  game.asking = false;
+  if (game.counted) recordTrade(game, ok, { review: game.review });
+  if (!ok) {
+    addMistake(game);
+    game.saved = true;
+  }
+  const win = goal === 'win';
+  const why = should ? `該兌，不兌就${win ? '贏不了' : '守不住'}` : `不該兌，${san} 之後就${win ? '贏不了' : '守不住'}`;
+  reveal(`${ok ? '答對了' : '答錯了，已放進錯題本'}：${why}。`);
+  renderProgress();
+  render();
 }
 
 function answerGuess(goal) {
   if (!game?.guessing) return;
   const ok = goal === game.goal;
   game.guessing = false;
-  count('guessN', ...(ok ? ['guessOk'] : []));
+  if (game.counted) recordGuess(game, ok, { review: game.review });
   if (!ok) {
     addMistake(game);
     game.saved = true; // 判斷錯了，這局下成功也不算連對
   }
   if (isQuiz(game)) return finishQuiz(ok);
-  reveal(ok ? '判斷正確！' : '判斷錯誤，已放進錯題本。');
+  begin(ok ? '判斷正確！' : '判斷錯誤，已放進錯題本。');
   renderProgress();
   render();
   opening();
 }
 
-// 子力較多的理論和棋只考判斷，不列入守和成績，但一樣算錯題本的連對
+// 劣勢題和子力較多的理論和棋只考判斷，不列入取勝、守和成績，但一樣算錯題本的連對
 function finishQuiz(ok) {
   reveal(ok ? '判斷正確！' : '判斷錯誤，已放進錯題本。');
-  setVerdict('draw', '均勢，雖然你子力較多', $('verdict-detail').textContent.replace(/撐過.*$/, ''));
-  if (game.counted) recordResult(game, ok, { review: true, lucky: game.saved });
+  const { fen, goal, userColor, cp, theme, topic } = game;
+  const loss = goal === 'loss';
+  if (!loss) setVerdict('draw', '均勢，雖然你子力較多', $('verdict-detail').textContent.replace(/撐過.*$/, ''));
+  if (game.counted) recordQuiz(game, ok, { lucky: game.saved });
   game.counted = false;
   game.over = { ok };
   setStatus('這題只考判斷，到這裡就結束。', ok ? 'good' : 'bad');
   if (ok) offerRemoval();
-  const { fen, userColor, cp, theme, topic } = game;
-  addAction('換邊守守看', () => start({ fen, goal: 'draw', userColor: userColor === 'w' ? 'b' : 'w', cp: -cp || 0, theme, topic }, { prefix: '換邊守和：' }));
-  addAction('不信，我要贏贏看', () => $('retry').click());
+  const other = { fen, goal: loss ? 'win' : 'draw', userColor: userColor === 'w' ? 'b' : 'w', cp: -cp || 0, theme, topic };
+  addAction(loss ? '換邊贏贏看' : '換邊守守看', () => start(other, { prefix: loss ? '換邊取勝：' : '換邊守和：' }));
+  if (!loss) addAction('不信，我要贏贏看', () => $('retry').click());
   renderProgress();
   render();
 }
@@ -163,13 +195,14 @@ function swapSides(entry) {
   leaveGame();
   const c = new Chess(entry.fenBefore);
   c.move(entry.uci);
+  const theme = game.theme === 'trade' ? classify(parseFen(c.fen()).board, c.turn()) : game.theme; // 換邊後就不是兌子題了
   start(
-    { fen: c.fen(), goal: 'draw', userColor: c.turn(), cp: entry.cp ? -entry.cp : 0, theme: game.theme, topic: game.topic },
+    { fen: c.fen(), goal: 'draw', userColor: c.turn(), cp: entry.cp ? -entry.cp : 0, theme, topic: game.topic },
     { prefix: `換邊守和：${entry.san} 之後其實已經是均勢，換你守守看。` },
   );
 }
 
-const puzzleOf = ({ fen, goal, userColor, cp, share, theme, topic }) => ({ fen, goal, userColor, cp, share, theme, topic });
+const puzzleOf = ({ fen, goal, userColor, cp, share, theme, topic, trade }) => ({ fen, goal, userColor, cp, share, theme, topic, trade });
 function reviewPuzzle(m, guess = false) {
   leaveGame();
   start(puzzleOf(m), { review: true, guess: guess || isQuiz(m) });
@@ -199,7 +232,7 @@ const leaveGame = () => { if (game?.slipped && !game.over) record(false); };
 
 // ---------- 對局 ----------
 const formatCp = (cp) => (Math.abs(cp) > 90000 ? (cp > 0 ? '可將殺' : '被將殺') : (cp >= 0 ? '+' : '−') + (Math.abs(cp) / 100).toFixed(1));
-const myTurn = () => game && !game.over && !busy && !view && !edit && !game.guessing && game.chess.turn() === game.userColor;
+const myTurn = () => game && !game.over && !busy && !view && !edit && !game.guessing && !game.asking && game.chess.turn() === game.userColor;
 
 function ruleResult() {
   const c = game.chess;
@@ -219,6 +252,7 @@ function finish(result) {
   game.over = { ok };
   busy = false;
   record(ok);
+  renderWeak();
   const slip = game.log.find((m) => m.slip);
   const outcome = result.win ? '獲勝' : result.draw ? '和棋' : '輸棋';
   setStatus(`${ok ? '成功' : '失敗'}：${result.text}，${outcome}。${slip ? `失誤在 ${slip.label}。` : ''}`, ok ? 'good' : 'bad');
@@ -576,21 +610,7 @@ function addAction(text, fn, parent = $('status')) {
 function renderProgress() {
   const { guessOk, guessN } = totals();
   $('stats').textContent = guessN ? `判斷正確 ${guessOk}/${guessN}` : '';
-
-  // 弱點統計
-  const data = summary();
-  const cell = ({ ok, n }) => (n ? `${ok}/${n}（${Math.round((ok / n) * 100)}%）` : '—');
-  $('weak-rows').replaceChildren(...Object.entries(THEMES).map(([key, name]) => {
-    const tr = document.createElement('tr');
-    const cells = [name, cell(data[key].win), key === 'mate' ? '' : cell(data[key].draw)];
-    tr.append(...cells.map((text, i) => Object.assign(document.createElement(i ? 'td' : 'th'), { textContent: text })));
-    return tr;
-  }));
-  const ranked = Object.keys(THEMES).flatMap((t) => ['win', 'draw'].map((g) => ({ t, g, ...data[t][g] })))
-    .filter((x) => x.n >= 5 && x.ok < x.n).sort((a, b) => a.ok / a.n - b.ok / b.n);
-  $('weak-note').textContent = ranked.length
-    ? `目前最弱：${THEMES[ranked[0].t]}${GOALS[ranked[0].g]}。出題類型選「加強弱點」會多出這類題目。`
-    : '同一項滿 5 題且有失敗時，會列出你最弱的項目。';
+  renderWeak();
 
   // 錯題本
   const list = allMistakes();
@@ -609,6 +629,35 @@ function renderProgress() {
   }));
 }
 
+/** 弱點統計。經典理論題還沒下完時先不更新，否則哪一列的數字變了，就知道這題是什麼主題。 */
+function renderWeak() {
+  if (game?.topic && !game.over) return;
+  const data = summary();
+  const topics = summary('topic');
+  const td = ({ ok, n }) => {
+    const el = document.createElement('td');
+    el.textContent = n ? `${ok}/${n}` : '—';
+    if (n) el.append(Object.assign(document.createElement('small'), { textContent: `${Math.round((ok / n) * 100)}%` }));
+    return el;
+  };
+  const row = (name, { win, draw, guess }, cls = '') => {
+    const tr = document.createElement('tr');
+    tr.className = cls;
+    tr.append(Object.assign(document.createElement('th'), { textContent: name }), ...[win, draw, guess].map((c) => (c ? td(c) : document.createElement('td'))));
+    return tr;
+  };
+  $('weak-rows').replaceChildren(...Object.entries(THEMES).flatMap(([key, name]) => [
+    row(name, key === 'mate' ? { win: data.mate.win } : data[key]), // 基本將殺都是取勝題，也不用判斷
+    ...(key === 'classic' ? Object.entries(TOPICS).map(([t, { name: topic }]) => row(topic, topics[t], 'topic')) : []),
+    ...(key === 'trade' ? [row('兌或不兌', { guess: data.trade.judged.trade }, 'topic')] : []),
+  ]));
+  const ranked = Object.keys(THEMES).flatMap((t) => ['win', 'draw', 'guess'].map((g) => ({ t, g, ...data[t][g] })))
+    .filter((x) => x.n >= 5 && x.ok < x.n).sort((a, b) => a.ok / a.n - b.ok / b.n);
+  $('weak-note').textContent = ranked.length
+    ? `目前最弱：${THEMES[ranked[0].t]}${GOALS[ranked[0].g] ?? '判斷'}。出題類型選「加強弱點」會多出這類題目。`
+    : '同一項滿 5 題且有失敗時，會列出你最弱的項目。';
+}
+
 // 棋盤上目前顯示的局面：檢討中的，或對局本身
 const shown = () => view?.chess ?? game?.chess;
 
@@ -618,8 +667,9 @@ function render() {
   renderEditor();
   const has = !!game;
   $('next').disabled = !has && busy;
-  $('retry').disabled = !has || game.guessing;
+  $('retry').disabled = !has || game.guessing || game.asking;
   $('guess').hidden = !game?.guessing;
+  $('trade').hidden = !game?.asking || game.guessing;
   const lesson = game?.over && TOPICS[game.topic]; // 下完才公布主題，免得透露答案
   $('lesson').hidden = !lesson;
   if (lesson) { $('lesson-name').textContent = lesson.name; $('lesson-text').textContent = lesson.text; }
@@ -630,7 +680,7 @@ function render() {
   $('save').disabled = !has || !!(known && !known.streak);
   $('save').textContent = !known ? '加入錯題本' : known.streak ? '重新計次' : '已在錯題本';
   $('hint').disabled = !myTurn();
-  $('show').disabled = !has || busy || game.guessing || shown().isGameOver() || shown().turn() !== game.userColor;
+  $('show').disabled = !has || busy || game.guessing || game.asking || shown().isGameOver() || shown().turn() !== game.userColor;
   const fen = has ? shown().fen() : '';
   $('fen').textContent = fen;
   $('copy').hidden = !has;
@@ -783,6 +833,9 @@ $('palette').append(...['wK', 'wQ', 'wR', 'wB', 'wN', 'wP', 'x', 'bK', 'bQ', 'bR
 }));
 $('guess-win').onclick = () => answerGuess('win');
 $('guess-draw').onclick = () => answerGuess('draw');
+$('guess-loss').onclick = () => answerGuess('loss');
+$('trade-yes').onclick = () => answerTrade(true);
+$('trade-no').onclick = () => answerTrade(false);
 $('v-first').onclick = () => seek(0);
 $('v-prev').onclick = () => seek(view.i - 1);
 $('v-next').onclick = () => seek(view.i + 1);

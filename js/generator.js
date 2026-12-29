@@ -2,6 +2,7 @@
 import { Chess } from '../vendor/chess.js';
 import { TOPICS, placeTopic } from './classics.js';
 import { analyzeMoves, winFloor } from './evaluate.js';
+import { POOL } from './trade-pool.js';
 
 const VALUE = { P: 1, N: 3, B: 3, R: 5, Q: 9 };
 const MIXED = [
@@ -24,6 +25,7 @@ const MAX_EDGE = 3; // 取勝題最多只多一個輕子的子力，否則太像
 
 /** 回傳 [使用者子力, 對手子力]（不含王），抽不到合適的就回傳 null。基本將殺另外處理。 */
 function drawMaterial(theme, goal, mixSides) {
+  if (goal === 'loss') return drawMaterial(theme, 'win')?.reverse() ?? null; // 劣勢題就是取勝題換邊，數子力才看不出來
   const total = between(...TOTAL);
   let a, b;
   if (theme === 'mixed') [a, b] = pick(MIXED);
@@ -123,21 +125,20 @@ function isCalm(fen) {
 }
 
 /** 出一題經典理論殘局；時間到了還找不到就回傳 null。 */
-async function generateClassic({ goal, tolerance, color, mixSides, deadline }, engine, signal, onTry) {
+async function generateClassic({ goal, tolerance, color, mixSides, deadline, topicWeights }, engine, signal, onTry) {
   const [lo, hi] = TOLERANCE[tolerance];
-  const names = Object.keys(TOPICS);
   let topic, quiz, rotate = 0;
   for (let tries = 1; Date.now() < deadline; tries++) {
     signal?.throwIfAborted();
     if (tries % 200 === 0) await breathe();
     if (Date.now() >= rotate) { // 先選定主題再找，各主題才會平均出現；太久找不到就換一個
-      topic = pick(names);
-      quiz = goal === 'draw' && mixSides && Math.random() < 0.5; // 見 classics.js 的 isQuiz
+      topic = topicWeights ? pickWeighted(topicWeights).topic : pick(Object.keys(TOPICS));
+      quiz = goal === 'loss' || (goal === 'draw' && mixSides && Math.random() < 0.5); // 見 classics.js 的 isQuiz
       rotate = Date.now() + 5000;
     }
     const userColor = color === 'any' ? pick(['w', 'b']) : color;
     const other = userColor === 'w' ? 'b' : 'w';
-    const strong = goal === 'win' || quiz ? userColor : other;
+    const strong = goal === 'win' || (goal === 'draw' && quiz) ? userColor : other;
     const turn = TOPICS[topic].first === 'strong' ? strong : pick(['w', 'b']);
     const fen = placeTopic(topic, strong, turn);
     if (!fen || !isCalm(fen)) continue;
@@ -148,7 +149,7 @@ async function generateClassic({ goal, tolerance, color, mixSides, deadline }, e
       return { best, cp: (lines[0]?.cp ?? 0) * (turn === userColor ? 1 : -1) || 0 };
     };
     // 錯色象之類的理論和棋，引擎常會給到 +1 左右
-    const fits = (cp) => (goal === 'win' ? cp >= 300 : Math.abs(cp) <= 130);
+    const fits = (cp) => (goal === 'win' ? cp >= 300 : goal === 'loss' ? cp <= -300 : Math.abs(cp) <= 130);
     if (!fits((await evaluate(100)).cp)) continue;
     signal?.throwIfAborted();
     const { best, cp } = await evaluate(1200);
@@ -170,28 +171,61 @@ async function generateClassic({ goal, tolerance, color, mixSides, deadline }, e
   return null;
 }
 
-/** 出一題。settings: { goal, theme, tolerance, color, guess, weights } */
+/** 左右翻轉（mirror）或黑白互換（swap）後，還是同一道兌子題。 */
+export function transform(puzzle, mirror, swap) {
+  const [board, turn] = puzzle.fen.split(' ');
+  const other = (c) => (c === 'w' ? 'b' : 'w');
+  let rows = board.split('/');
+  if (mirror) rows = rows.map((r) => [...r].reverse().join(''));
+  if (swap) rows = rows.reverse().map((r) => r.replace(/[a-z]/gi, (p) => (p < 'a' ? p.toLowerCase() : p.toUpperCase())));
+  const fen = `${rows.join('/')} ${swap ? other(turn) : turn} - - 0 1`;
+  const uci = puzzle.trade.uci.replace(/([a-h])([1-8])/g, (_, f, r) => (mirror ? 'hgfedcba'['abcdefgh'.indexOf(f)] : f) + (swap ? 9 - r : r));
+  return { ...puzzle, fen, userColor: swap ? other(puzzle.userColor) : puzzle.userColor, trade: { ...puzzle.trade, uci, san: new Chess(fen).move(uci).san } };
+}
+
+/** 從題庫抽一題兌子題：先出沒做過的，都做過了就挑最久以前的。 */
+function pickTrade(goal, color) {
+  let seen = [];
+  try { seen = JSON.parse(localStorage.getItem('trades')) ?? []; } catch { /* 沒有紀錄就當作都沒做過 */ }
+  const list = POOL.filter((p) => p.goal === goal);
+  const fresh = list.filter((p) => !seen.includes(p.fen));
+  // 先選定答案再挑，該兌和不該兌才會各半
+  const should = Math.random() < 0.5;
+  const half = fresh.filter((p) => p.trade.should === should);
+  const puzzle = fresh.length ? pick(half.length ? half : fresh) : list.reduce((a, b) => (seen.indexOf(a.fen) < seen.indexOf(b.fen) ? a : b));
+  try { localStorage.setItem('trades', JSON.stringify([...seen.filter((f) => f !== puzzle.fen), puzzle.fen])); } catch { /* 存不了就算了 */ }
+  return transform(puzzle, Math.random() < 0.5, color === 'any' ? Math.random() < 0.5 : color !== puzzle.userColor);
+}
+
+const LOSS = 0.25; // 要先判斷時，隨機目標裡劣勢題的比例
+
+/** 出一題。settings: { goal, theme, tolerance, color, guess, weights, topicWeights }，兩個權重只有「加強弱點」用得到 */
 export async function generate(settings, engine, signal, onTry) {
   let wanted = settings.theme;
-  let goal = settings.goal === 'any' ? pick(['win', 'draw']) : settings.goal;
-  // 「隨機」時約 10% 基本將殺、20% 經典理論；將殺題都是取勝題，也不看容錯，所以條件不合就不混入
+  const mixSides = settings.guess && settings.goal === 'any';
+  const loss = mixSides && Math.random() < LOSS;
+  let goal = loss ? 'loss' : settings.goal === 'any' ? pick(['win', 'draw']) : settings.goal;
+  // 「隨機」時約 10% 基本將殺、20% 經典理論、10% 兌子題；將殺題都是取勝題，也和兌子題一樣不看容錯，所以條件不合就不混入
   const roll = Math.random();
   const mates = wanted === 'any' && settings.goal !== 'draw' && settings.tolerance === 'any';
   if (mates && roll >= 0.9) wanted = 'mate';
   if (wanted === 'mate') goal = 'win';
   if (wanted === 'weak') {
-    ({ theme: wanted, goal } = pickWeighted(settings.weights.filter((w) => settings.goal === 'any' || w.goal === settings.goal)));
+    ({ theme: wanted, goal } = pickWeighted(settings.weights.filter((w) => (loss || settings.goal !== 'any' ? w.goal === goal : w.goal !== 'loss'))));
   }
-  const mixSides = settings.guess && settings.goal === 'any';
   const [lo, hi] = wanted === 'mate' ? [0, 1] : TOLERANCE[settings.tolerance];
   const deadline = Date.now() + 60000;
 
   // 混入的經典理論題找不到符合容錯的，就照常出題
   if (wanted === 'classic' || (wanted === 'any' && roll < 0.2)) {
     const limit = wanted === 'any' ? Date.now() + 15000 : deadline;
-    const puzzle = await generateClassic({ ...settings, goal, mixSides, deadline: limit }, engine, signal, onTry);
+    const puzzle = await generateClassic({ ...settings, goal, mixSides, deadline: limit, topicWeights: settings.theme === 'weak' && settings.topicWeights }, engine, signal, onTry);
     if (puzzle) return puzzle;
   }
+
+  // 兌子題沒有劣勢的
+  const mixTrade = wanted === 'any' && settings.tolerance === 'any' && roll >= 0.2 && roll < 0.3;
+  if (wanted === 'trade' || (mixTrade && goal !== 'loss')) return pickTrade(goal === 'loss' ? pick(['win', 'draw']) : goal, settings.color);
 
   let mate, rotate = 0;
   for (let tries = 1; Date.now() < deadline; tries++) {
@@ -208,14 +242,21 @@ export async function generate(settings, engine, signal, onTry) {
     const fen = place(material, userColor);
     if (!fen || !isQuiet(fen)) continue;
     if (theme === 'mate' && material[1] && !defended(fen)) continue;
+    if (goal === 'loss' && new Chess(flip(fen)).moves({ verbose: true }).some((m) => m.promotion)) continue; // 對手馬上要升變，太明顯
     onTry?.(tries);
 
     // 先粗篩，再逐步分析，最後多想一下確認
     const enough = theme !== 'mate' ? 300 : mate[1] ? 200 : winFloor(fen);
-    const fits = (cp) => (goal === 'win' ? cp >= enough : Math.abs(cp) <= 50);
+    const fits = (cp) => (goal === 'win' ? cp >= enough : goal === 'loss' ? cp <= -300 : Math.abs(cp) <= 50);
     const evaluate = async (movetime) => (await engine.search({ fen, movetime })).lines[0]?.cp ?? 0;
     if (!fits(await evaluate(100))) continue;
     signal?.throwIfAborted();
+    if (goal === 'loss') { // 沒有守得住的走法，不看容錯
+      const cp = await evaluate(1200);
+      signal?.throwIfAborted();
+      if (fits(cp)) return { fen, goal, userColor, cp, theme };
+      continue;
+    }
     const moves = await analyzeMoves(fen, goal, engine, 800);
     signal?.throwIfAborted();
     const share = moves.filter((m) => m.keeps).length / moves.length;
