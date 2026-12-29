@@ -3,6 +3,7 @@ import { Engine } from './engine.js';
 import { analyzeMoves, chooseReply, judge, posKey, winFloor } from './evaluate.js';
 import { TOPICS, isQuiz } from './classics.js';
 import { generate } from './generator.js';
+import { pickOpener } from './openers.js';
 import {
   THEMES, GOALS, MASTERED, addMistake, allMistakes, count, findMistake, mateKind, mistakeTurn, pickMistake, recordResult, removeMistake, summary, totals, weakWeights,
 } from './progress.js';
@@ -20,7 +21,7 @@ const load = (key, fallback) => {
 const save = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* 無痕模式等情況就不存 */ } };
 
 const settings = load('settings', {
-  goal: 'any', theme: 'any', count: 'small', tolerance: 'any', color: 'any', hold: '15', instant: true, resign: true, guess: true,
+  goal: 'any', theme: 'any', tolerance: 'any', color: 'any', hold: '15', instant: true, resign: true, guess: true,
 });
 
 // ---------- 狀態 ----------
@@ -36,7 +37,7 @@ let lineTicket = 0;
 let edit = null; // 自訂盤面編輯中，見 openEditor
 
 // ---------- 出題 ----------
-const genKey = () => JSON.stringify(['goal', 'theme', 'count', 'tolerance', 'color', 'guess'].map((k) => settings[k]));
+const genKey = () => JSON.stringify(['goal', 'theme', 'tolerance', 'color', 'guess'].map((k) => settings[k]));
 let pending = null;
 
 function prepare(onTry) {
@@ -58,6 +59,16 @@ const fitsSettings = (m) => (settings.goal === 'any' || m.goal === settings.goal
   && (settings.color === 'any' || m.userColor === settings.color)
   && (!isQuiz(m) || (settings.guess && settings.goal === 'any'));
 const guessFirst = (puzzle) => isQuiz(puzzle) || (settings.guess && settings.goal === 'any' && puzzle.theme !== 'mate');
+
+/** 剛開啟時的第一題：從錯題本或現成的基本將殺挑，不必等引擎出題；都不合設定才照常出題。 */
+function firstPuzzle() {
+  const old = pickMistake(undefined, fitsSettings);
+  const mateFits = ['any', 'weak', 'mate'].includes(settings.theme) && settings.goal !== 'draw';
+  const puzzle = old && (!mateFits || Math.random() < 0.5) ? puzzleOf(old) : mateFits && pickOpener(settings.color);
+  if (!puzzle) return nextPuzzle();
+  start(puzzle, { guess: guessFirst(puzzle) });
+  prepare(); // 趁使用者在下，先準備第二題
+}
 
 async function nextPuzzle() {
   leaveGame();
@@ -844,7 +855,7 @@ if (matchMedia('(max-width: 860px)').matches) $('settings').open = false;
 navigator.serviceWorker?.register('sw.js').catch(() => {});
 
 renderProgress();
-nextPuzzle();
+firstPuzzle();
 
 // 供自動測試使用
 window.trainer = { get game() { return game; }, get busy() { return busy; }, get view() { return view; }, get edit() { return edit; }, start, userMove, settings };

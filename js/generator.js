@@ -9,9 +9,9 @@ const MIXED = [
   ['RB', 'R'], ['RN', 'R'], ['BB', 'N'], ['BN', 'B'], ['BB', 'R'], ['BN', 'R'],
   ['R', ''], ['Q', ''], ['B', ''], ['N', ''],
 ];
-// 基本將殺：[我方, 對方]。難的多放幾份，比較常出現
-const MATES = [['Q', ''], ['R', ''], ...[['BB', ''], ['BN', ''], ['Q', 'B'], ['Q', 'N'], ['Q', 'R']].flatMap((m) => [m, m])];
-const COUNTS = { small: [3, 5], medium: [6, 7], large: [8, 12] };
+// 基本將殺：[我方, 對方]
+const MATES = [['BB', ''], ['BN', ''], ['Q', 'B'], ['Q', 'N'], ['Q', 'R']];
+const TOTAL = [3, 12]; // 總子數範圍（含王）
 // 能保住結果的走法佔合法走法的比例
 const TOLERANCE = { any: [0, 0.95], easy: [0.5, 0.95], medium: [0.2, 0.5], hard: [0, 0.2] };
 
@@ -23,8 +23,8 @@ const value = (s) => [...s].reduce((t, p) => t + VALUE[p], 0);
 const MAX_EDGE = 3; // 取勝題最多只多一個輕子的子力，否則太像直接多一隻后
 
 /** 回傳 [使用者子力, 對手子力]（不含王），抽不到合適的就回傳 null。基本將殺另外處理。 */
-function drawMaterial(theme, count, goal, mixSides) {
-  const total = between(...COUNTS[count]);
+function drawMaterial(theme, goal, mixSides) {
+  const total = between(...TOTAL);
   let a, b;
   if (theme === 'mixed') [a, b] = pick(MIXED);
   else if (theme === 'pawn') a = b = '';
@@ -170,11 +170,14 @@ async function generateClassic({ goal, tolerance, color, mixSides, deadline }, e
   return null;
 }
 
-/** 出一題。settings: { goal, theme, count, tolerance, color, guess, weights } */
+/** 出一題。settings: { goal, theme, tolerance, color, guess, weights } */
 export async function generate(settings, engine, signal, onTry) {
-  const { count } = settings;
   let wanted = settings.theme;
   let goal = settings.goal === 'any' ? pick(['win', 'draw']) : settings.goal;
+  // 「隨機」時約 10% 基本將殺、20% 經典理論；將殺題都是取勝題，也不看容錯，所以條件不合就不混入
+  const roll = Math.random();
+  const mates = wanted === 'any' && settings.goal !== 'draw' && settings.tolerance === 'any';
+  if (mates && roll >= 0.9) wanted = 'mate';
   if (wanted === 'mate') goal = 'win';
   if (wanted === 'weak') {
     ({ theme: wanted, goal } = pickWeighted(settings.weights.filter((w) => settings.goal === 'any' || w.goal === settings.goal)));
@@ -183,8 +186,8 @@ export async function generate(settings, engine, signal, onTry) {
   const [lo, hi] = wanted === 'mate' ? [0, 1] : TOLERANCE[settings.tolerance];
   const deadline = Date.now() + 60000;
 
-  // 「隨機」時大約每 5 題混入一題經典理論；找不到符合容錯的就照常出題
-  if (wanted === 'classic' || (wanted === 'any' && Math.random() < 0.2)) {
+  // 混入的經典理論題找不到符合容錯的，就照常出題
+  if (wanted === 'classic' || (wanted === 'any' && roll < 0.2)) {
     const limit = wanted === 'any' ? Date.now() + 15000 : deadline;
     const puzzle = await generateClassic({ ...settings, goal, mixSides, deadline: limit }, engine, signal, onTry);
     if (puzzle) return puzzle;
@@ -199,7 +202,7 @@ export async function generate(settings, engine, signal, onTry) {
       rotate = Date.now() + 10000;
     }
     const theme = wanted === 'any' ? pick(ANY) : wanted;
-    const material = theme === 'mate' ? mate : drawMaterial(theme, count, goal, mixSides);
+    const material = theme === 'mate' ? mate : drawMaterial(theme, goal, mixSides);
     if (!material) continue;
     const userColor = settings.color === 'any' ? pick(['w', 'b']) : settings.color;
     const fen = place(material, userColor);

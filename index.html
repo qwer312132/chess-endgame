@@ -99,8 +99,6 @@
           <select name="goal"><option value="any">隨機</option><option value="win">我大優，要取勝</option><option value="draw">均勢，要守和</option></select></label>
         <label>類型
           <select name="theme"><option value="any">隨機</option><option value="weak">加強弱點</option><option value="pawn">兵殘局</option><option value="rook">車殘局</option><option value="minor">輕子殘局</option><option value="queen">后殘局</option><option value="mixed">不同子力</option><option value="classic">經典理論</option><option value="mate">基本將殺</option></select></label>
-        <label>總子數（含王）
-          <select name="count"><option value="small">3–5</option><option value="medium">6–7</option><option value="large">8–12</option></select></label>
         <label>容錯
           <select name="tolerance"><option value="any">不限</option><option value="easy">寬：過半走法可行</option><option value="medium">中：20–50% 可行</option><option value="hard">窄：不到 20% 可行</option></select></label>
         <label>我執
@@ -111,7 +109,7 @@
       <label class="check"><input type="checkbox" name="guess"> 先讓我判斷大優或均勢（目標選「隨機」時）</label>
       <label class="check"><input type="checkbox" name="instant"> 失誤時立刻告訴我</label>
       <label class="check"><input type="checkbox" name="resign"> 對手只剩單王、我有后或車時直接判勝</label>
-      <p class="muted">出題條件從下一題開始生效。經典理論的子數固定，不受「總子數」影響。</p>
+      <p class="muted">出題條件從下一題開始生效。</p>
     </details>
 
     <details id="sync">
