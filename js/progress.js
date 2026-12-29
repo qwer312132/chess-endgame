@@ -8,16 +8,41 @@ const read = (key) => {
 };
 const write = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* 存不了就只留在記憶體 */ } };
 
+const MATES = { 'q|': '后', 'r|': '車', 'bb|': '雙象', 'bn|': '象加馬', 'q|b': '后對象', 'q|n': '后對馬', 'q|r': '后對車' };
+/** 基本將殺的種類名稱；只看子力，不是基本將殺就回傳 undefined。 */
+export function mateKind({ fen, goal }) {
+  if (goal !== 'win') return undefined;
+  const men = fen.split(' ')[0].replace(/[^a-z]|k/gi, '');
+  const w = [...men.replace(/[a-z]/g, '').toLowerCase()].sort().join('');
+  const b = [...men.replace(/[A-Z]/g, '')].sort().join('');
+  return MATES[`${w}|${b}`] ?? MATES[`${b}|${w}`];
+}
+
 let changed = () => {};
 /** 紀錄有變動、該上傳時呼叫 fn。 */
 export const onRecordsChanged = (fn) => { changed = fn; };
 
 let history = read('history');
+// 練的是同一套技巧，所以每種基本將殺在錯題本裡只算一題，留最近一次的局面；其他題目以局面區分
+const bookKey = (m) => (mateKind(m) ? `mate|${mateKind(m)}` : `${m.fen}|${m.goal}`);
+const newer = (a, b) => {
+  if (a.at !== b.at) return a.at > b.at ? a : b;
+  if (a.streak !== b.streak) return (a.streak ?? 0) < (b.streak ?? 0) ? a : b;
+  return JSON.stringify(a) < JSON.stringify(b) ? a : b;
+};
+function dedupe(list) {
+  const entries = new Map();
+  for (const m of list) {
+    const k = bookKey(m);
+    entries.set(k, entries.has(k) ? newer(entries.get(k), m) : m);
+  }
+  return [...entries.values()];
+}
 // 舊版以日期排程，step 是已答對次數
 // at 是最後修改時間，合併時以較新的為準；刪除的題目留一筆 gone，別台才知道要跟著刪
-let book = read('book').map(({ step, due, ...m }) => ({ ...m, ...(!m.gone && { streak: m.streak ?? step ?? 0 }), at: m.at ?? 0 }));
+let book = dedupe(read('book').map(({ step, due, ...m }) => ({ ...m, ...(!m.gone && { streak: m.streak ?? step ?? 0 }), at: m.at ?? 0 })));
 
-const same = (a, b) => a.fen === b.fen && a.goal === b.goal;
+const same = (a, b) => bookKey(a) === bookKey(b);
 const entry = (p) => book.find((m) => same(m, p));
 function putEntry(m) {
   const at = Math.max(Date.now(), (entry(m)?.at ?? 0) + 1);
@@ -94,15 +119,9 @@ export function totals() {
 // ---------- 合併 ----------
 const byKey = (key) => (a, b) => (key(a) < key(b) ? -1 : 1);
 const historyKey = (h) => `${h.t}|${h.theme}|${h.goal}`;
-const bookKey = (m) => `${m.fen}|${m.goal}`;
 // 固定欄位順序，兩台合併出來的檔案才會一模一樣，不會互相一直重傳
 const tidy = ({ fen, goal, userColor, cp, share, theme, topic, streak, at, gone }) => (
   gone ? { fen, goal, at, gone } : { fen, goal, userColor, cp, share, theme, topic, streak, at });
-const newer = (a, b) => {
-  if (a.at !== b.at) return a.at > b.at ? a : b;
-  if (a.streak !== b.streak) return (a.streak ?? 0) < (b.streak ?? 0) ? a : b;
-  return JSON.stringify(a) < JSON.stringify(b) ? a : b;
-};
 
 /** 把另一份紀錄併進來並存檔，回傳合併後的完整紀錄；格式不認得就回傳 null，什麼都不改。 */
 export function mergeRecords(remote) {
@@ -112,12 +131,7 @@ export function mergeRecords(remote) {
   const events = new Map([...r.history, ...history].map((h) => [historyKey(h), h]));
   history = [...events.values()].sort((a, b) => a.t - b.t || byKey(historyKey)(a, b)).slice(-2000);
 
-  const entries = new Map();
-  for (const m of [...r.book, ...book].map(tidy)) {
-    const k = bookKey(m);
-    entries.set(k, entries.has(k) ? newer(entries.get(k), m) : m);
-  }
-  book = [...entries.values()].sort(byKey(bookKey));
+  book = dedupe([...r.book, ...book].map(tidy)).sort(byKey(bookKey));
 
   const devices = [...new Set([...Object.keys(r.counts), ...Object.keys(counts)])].sort();
   counts = Object.fromEntries(devices.map((d) => {

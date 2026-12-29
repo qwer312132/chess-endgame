@@ -2,13 +2,20 @@
 import { Chess } from '../vendor/chess.js';
 
 // 對局中只要分數還在門檻內就算保住目標（比出題門檻寬，避免誤判）
-export const cpKeeps = (goal, cp) => cp >= (goal === 'win' ? 150 : -150);
+export const cpKeeps = (goal, cp, fen) => cp >= (goal === 'win' ? winFloor(fen) : -150);
+
+/** 多少分以上算贏。無兵、對方只剩單王時（尤其象加馬）引擎常只給 +1 左右；真的贏不了的都接近 0。 */
+export function winFloor(fen) {
+  const men = fen.split(' ')[0].replace(/[^a-z]/gi, '');
+  const lone = men.replace(/[a-z]/g, '') === 'K' || men.replace(/[A-Z]/g, '') === 'k';
+  return lone && !/p/i.test(men) ? 50 : 150;
+}
 
 /** 列出所有合法走法，由好到壞：[{ uci, san, cp, keeps }] */
 export async function analyzeMoves(fen, goal, engine, movetime = 1200) {
   const san = new Map(new Chess(fen).moves({ verbose: true }).map((m) => [m.lan, m.san]));
   const { lines } = await engine.search({ fen, movetime, multipv: san.size });
-  return lines.filter((l) => san.has(l.uci)).map((l) => ({ ...l, san: san.get(l.uci), keeps: cpKeeps(goal, l.cp) }));
+  return lines.filter((l) => san.has(l.uci)).map((l) => ({ ...l, san: san.get(l.uci), keeps: cpKeeps(goal, l.cp, fen) }));
 }
 
 /** 使用者走完後（輪到對手）判定是否還保住目標；看似失誤時會多想一下再確認。 */
@@ -17,7 +24,7 @@ export async function judge(fenAfter, goal, engine) {
   for (const movetime of [600, 1500]) {
     const { lines } = await engine.search({ fen: fenAfter, movetime });
     cp = -(lines[0]?.cp ?? 0);
-    if (cpKeeps(goal, cp)) return { cp, keeps: true };
+    if (cpKeeps(goal, cp, fenAfter)) return { cp, keeps: true };
   }
   return { cp, keeps: false };
 }

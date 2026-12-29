@@ -1,10 +1,10 @@
 import { Chess } from '../vendor/chess.js';
 import { Engine } from './engine.js';
-import { analyzeMoves, chooseReply, judge, posKey } from './evaluate.js';
+import { analyzeMoves, chooseReply, judge, posKey, winFloor } from './evaluate.js';
 import { TOPICS, isQuiz } from './classics.js';
 import { generate } from './generator.js';
 import {
-  THEMES, GOALS, MASTERED, addMistake, allMistakes, count, findMistake, mistakeTurn, pickMistake, recordResult, removeMistake, summary, totals, weakWeights,
+  THEMES, GOALS, MASTERED, addMistake, allMistakes, count, findMistake, mateKind, mistakeTurn, pickMistake, recordResult, removeMistake, summary, totals, weakWeights,
 } from './progress.js';
 import { connect, disconnect, onSync, syncNow, syncState } from './sync.js';
 import { checkPosition, classify, parseFen, toFen } from './position.js';
@@ -329,7 +329,9 @@ function slipText(entry, v) {
 }
 
 function canAdjudicate(verdict) {
-  if (!settings.resign || game.theme === 'mate') return false;
+  // 將殺題一開始就只剩單王，要真的將殺；后對單子的，吃掉那個子就算贏
+  const men = game.fen.split(' ')[0].replace(game.userColor === 'w' ? /[^a-z]/g : /[^A-Z]/g, '');
+  if (!settings.resign || (game.theme === 'mate' && men.length === 1)) return false;
   if (verdict.cp <= 500) return false;
   const pieces = game.chess.board().flat().filter(Boolean);
   return pieces.filter((p) => p.color !== game.userColor).length === 1
@@ -521,13 +523,14 @@ async function startCustom() {
     const { lines } = await playEngine.search({ fen, movetime: 2000 });
     if (edit !== e || toFen(e) !== fen || e.me !== me) return; // 等待時又改了盤面
     const cp = (lines[0]?.cp ?? 0) * (turn === me ? 1 : -1) || 0;
-    if (cp <= -150) {
+    const floor = winFloor(fen);
+    if (cp <= -floor) {
       editMessage(`你這方是劣勢（評估 ${formatCp(cp)}），不適合當取勝或守和題。`);
       addAction('改執對方', () => { e.me = me === 'w' ? 'b' : 'w'; render(); startCustom(); }, $('edit-msg'));
       return;
     }
     leaveGame();
-    start({ fen, goal: cp >= 150 ? 'win' : 'draw', userColor: me, cp, theme }, { guess: settings.guess && theme !== 'mate', prefix: '自訂盤面。' });
+    start({ fen, goal: cp >= floor ? 'win' : 'draw', userColor: me, cp, theme }, { guess: settings.guess && theme !== 'mate', prefix: '自訂盤面。' });
   } catch (err) {
     if (edit === e) editMessage(`無法評估：${err.message}`);
   } finally { $('edit-start').disabled = false; }
@@ -587,7 +590,7 @@ function renderProgress() {
   $('book-rows').replaceChildren(...list.map((m) => {
     const li = document.createElement('li');
     const text = document.createElement('span');
-    text.textContent = `${THEMES[m.theme] ?? '其他'}・${GOALS[m.goal]}・連對 ${m.streak} 次`;
+    text.textContent = `${mateKind(m) ? `基本將殺（${mateKind(m)}）` : `${THEMES[m.theme] ?? '其他'}・${GOALS[m.goal]}`}・連對 ${m.streak} 次`;
     li.append(text);
     addAction('練習', () => reviewPuzzle(m), li);
     addAction('刪除', () => { removeMistake(m); renderProgress(); render(); }, li);

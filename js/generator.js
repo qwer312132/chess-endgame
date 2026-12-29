@@ -1,7 +1,7 @@
 // 隨機出題：抽子力 → 隨機擺子 → 過濾不合法或太無聊的局面 → Stockfish 確認。
 import { Chess } from '../vendor/chess.js';
 import { TOPICS, placeTopic } from './classics.js';
-import { analyzeMoves } from './evaluate.js';
+import { analyzeMoves, winFloor } from './evaluate.js';
 
 const VALUE = { P: 1, N: 3, B: 3, R: 5, Q: 9 };
 const MIXED = [
@@ -9,7 +9,8 @@ const MIXED = [
   ['RB', 'R'], ['RN', 'R'], ['BB', 'N'], ['BN', 'B'], ['BB', 'R'], ['BN', 'R'],
   ['R', ''], ['Q', ''], ['B', ''], ['N', ''],
 ];
-const MATES = ['Q', 'R', 'BB', 'BN'];
+// 基本將殺：[我方, 對方]。難的多放幾份，比較常出現
+const MATES = [['Q', ''], ['R', ''], ...[['BB', ''], ['BN', ''], ['Q', 'B'], ['Q', 'N'], ['Q', 'R']].flatMap((m) => [m, m])];
 const COUNTS = { small: [3, 5], medium: [6, 7], large: [8, 12] };
 // 能保住結果的走法佔合法走法的比例
 const TOLERANCE = { any: [0, 0.95], easy: [0.5, 0.95], medium: [0.2, 0.5], hard: [0, 0.2] };
@@ -21,9 +22,8 @@ const value = (s) => [...s].reduce((t, p) => t + VALUE[p], 0);
 
 const MAX_EDGE = 3; // 取勝題最多只多一個輕子的子力，否則太像直接多一隻后
 
-/** 回傳 [使用者子力, 對手子力]（不含王），抽不到合適的就回傳 null。 */
+/** 回傳 [使用者子力, 對手子力]（不含王），抽不到合適的就回傳 null。基本將殺另外處理。 */
 function drawMaterial(theme, count, goal, mixSides) {
-  if (theme === 'mate') return [pick(MATES), ''];
   const total = between(...COUNTS[count]);
   let a, b;
   if (theme === 'mixed') [a, b] = pick(MIXED);
@@ -102,6 +102,13 @@ export function isQuiet(fen) {
   const moves = me.moves({ verbose: true });
   if (moves.length < 4 || moves.some((m) => takesPiece(m) || m.promotion)) return false;
   return !opp.moves({ verbose: true }).some(takesPiece);
+}
+
+/** 后對單子時，對方的王和子要靠在一起，否則一兩步就能捉雙，練不到東西。輪到攻方走。 */
+function defended(fen) {
+  const c = new Chess(fen);
+  const men = c.board().flat().filter((p) => p && p.color !== c.turn()).map((p) => [p.square.charCodeAt(0), p.square.charCodeAt(1)]);
+  return Math.max(Math.abs(men[0][0] - men[1][0]), Math.abs(men[0][1] - men[1][1])) <= 2;
 }
 
 const breathe = () => new Promise((r) => setTimeout(r, 0));
@@ -183,19 +190,26 @@ export async function generate(settings, engine, signal, onTry) {
     if (puzzle) return puzzle;
   }
 
+  let mate, rotate = 0;
   for (let tries = 1; Date.now() < deadline; tries++) {
     signal?.throwIfAborted();
     if (tries % 200 === 0) await breathe();
+    if (Date.now() >= rotate) { // 先選定殺法再找，難找的才不會被簡單的擠掉
+      mate = pick(MATES);
+      rotate = Date.now() + 10000;
+    }
     const theme = wanted === 'any' ? pick(ANY) : wanted;
-    const material = drawMaterial(theme, count, goal, mixSides);
+    const material = theme === 'mate' ? mate : drawMaterial(theme, count, goal, mixSides);
     if (!material) continue;
     const userColor = settings.color === 'any' ? pick(['w', 'b']) : settings.color;
     const fen = place(material, userColor);
     if (!fen || !isQuiet(fen)) continue;
+    if (theme === 'mate' && material[1] && !defended(fen)) continue;
     onTry?.(tries);
 
     // 先粗篩，再逐步分析，最後多想一下確認
-    const fits = (cp) => (goal === 'win' ? cp >= 300 : Math.abs(cp) <= 50);
+    const enough = theme !== 'mate' ? 300 : mate[1] ? 200 : winFloor(fen);
+    const fits = (cp) => (goal === 'win' ? cp >= enough : Math.abs(cp) <= 50);
     const evaluate = async (movetime) => (await engine.search({ fen, movetime })).lines[0]?.cp ?? 0;
     if (!fits(await evaluate(100))) continue;
     signal?.throwIfAborted();
@@ -206,6 +220,8 @@ export async function generate(settings, engine, signal, onTry) {
     const cp = await evaluate(1000);
     signal?.throwIfAborted();
     if (!fits(cp)) continue;
+    // 后對單子：引擎一下就看到將殺的太簡單
+    if (theme === 'mate' && material[1] && cp > 90000) continue;
     return { fen, goal, userColor, cp, share, theme };
   }
   throw new Error('一分鐘內找不到符合條件的局面，請放寬條件再試。');
