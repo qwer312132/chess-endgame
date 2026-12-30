@@ -736,8 +736,68 @@ function renderBoard() {
     if (i % 8 === 0) el.insertAdjacentHTML('beforeend', `<i class="r">${name[1]}</i>`);
     squares.push(el);
   }
-  $('board').replaceChildren(...squares);
+  $('board').replaceChildren(...squares, marksLayer);
+  renderMarks();
 }
+
+// ---------- 箭頭與圈（滑鼠右鍵） ----------
+const marksLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+marksLayer.setAttribute('viewBox', '0 0 8 8');
+marksLayer.setAttribute('class', 'marks');
+marksLayer.setAttribute('aria-hidden', 'true');
+const marks = new Set(); // 'e2e4' 是箭頭，'e2e2' 是圈
+let marksFor = ''; // 標記屬於哪個局面，局面一變就清掉
+let draft = null; // 正在拖曳、還沒放開的標記
+
+function markShape(mark) {
+  const black = game?.userColor === 'b';
+  const center = (sq) => {
+    const f = 'abcdefgh'.indexOf(sq[0]);
+    const r = 8 - sq[1];
+    return black ? [7.5 - f, 7.5 - r] : [f + 0.5, r + 0.5];
+  };
+  const [x, y] = center(mark.slice(0, 2));
+  const [tx, ty] = center(mark.slice(2));
+  const len = Math.hypot(tx - x, ty - y);
+  if (!len) return `<circle cx="${x}" cy="${y}" r=".45"/>`;
+  const angle = Math.atan2(ty - y, tx - x) * 180 / Math.PI;
+  const neck = len - 0.4;
+  return `<path transform="translate(${x} ${y}) rotate(${angle})" d="M.1-.09H${neck}V-.25L${len} 0L${neck} .25V.09H.1Z"/>`;
+}
+function renderMarks() {
+  const key = edit ? 'edit' : `${game?.userColor} ${shown()?.fen()}`;
+  if (key !== marksFor) { marksFor = key; marks.clear(); }
+  const all = new Set(marks);
+  if (draft) all.add(draft);
+  marksLayer.innerHTML = [...all].map(markShape).join('');
+}
+
+$('board').addEventListener('contextmenu', (e) => e.preventDefault());
+$('board').addEventListener('pointerdown', (e) => {
+  if (e.button === 0 && marks.size) { marks.clear(); renderMarks(); }
+  if (e.button !== 2 || e.pointerType === 'touch' || edit || !game) return;
+  const from = squareAt(e.clientX, e.clientY);
+  if (!from) return;
+  const move = (ev) => {
+    const to = squareAt(ev.clientX, ev.clientY);
+    draft = to ? from + to : null; // 拖到棋盤外就是取消
+    renderMarks();
+  };
+  const end = (ev) => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', end);
+    removeEventListener('pointercancel', end);
+    if (ev.type === 'pointerup') move(ev);
+    else draft = null;
+    if (draft && !marks.delete(draft)) marks.add(draft); // 再畫一次同樣的就是擦掉
+    draft = null;
+    renderMarks();
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', end);
+  addEventListener('pointercancel', end);
+  move(e);
+});
 
 // ---------- 走子：點選或拖曳 ----------
 const squareAt = (x, y) => document.elementFromPoint(x, y)?.closest?.('.sq')?.dataset.sq;
