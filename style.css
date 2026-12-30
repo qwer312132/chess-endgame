@@ -14,6 +14,12 @@
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 system-ui, "Microsoft JhengHei", sans-serif; }
 main { display: grid; grid-template-columns: minmax(0, min(68vh + 8rem, 60vw)) minmax(300px, 420px); gap: 28px; justify-content: center; padding: 24px; }
+main.weak { display: block; max-width: 640px; margin: 0 auto; }
+.tabs { display: flex; justify-content: center; gap: 6px; padding: 8px 12px 0; }
+.tabs button { flex: 0 1 180px; }
+.tabs button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.range { justify-content: flex-start; padding: 0 0 6px; }
+.range button { flex: 0 1 130px; padding: 4px 10px; font-size: .9rem; }
 h1 { font-size: 1.35rem; margin: 0; }
 p { margin: 0; }
 .muted { color: var(--muted); font-size: .88rem; }

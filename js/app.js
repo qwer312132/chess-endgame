@@ -5,7 +5,7 @@ import { TOPICS, isQuiz } from './classics.js';
 import { generate } from './generator.js';
 import { pickOpener } from './openers.js';
 import {
-  THEMES, GOALS, MASTERED, addMistake, allMistakes, count, findMistake, mateKind, mistakeTurn, pickMistake, recordGuess, recordQuiz, recordResult, recordTrade, removeMistake,
+  THEMES, GOALS, MASTERED, RECENT, addMistake, allMistakes, count, findMistake, mateKind, mistakeTurn, pickMistake, recordGuess, recordQuiz, recordResult, recordTrade, removeMistake,
   summary, topicWeights, totals, weakWeights,
 } from './progress.js';
 import { connect, disconnect, onSync, syncNow, syncState } from './sync.js';
@@ -656,8 +656,14 @@ function renderProgress() {
 /** 弱點統計。經典理論題還沒下完時先不更新，否則哪一列的數字變了，就知道這題是什麼主題。 */
 function renderWeak() {
   if (game?.topic && !game.over) return;
-  const data = summary();
-  const topics = summary('topic');
+  weakData = [RECENT, Infinity].map((limit) => ({ data: summary('theme', limit), topics: summary('topic', limit) }));
+  paintWeak();
+}
+let weakData; // [最近, 全部]，切換範圍時用存好的數字，才不會提早透露主題
+function paintWeak() {
+  const { data, topics } = weakData[settings.weakAll ? 1 : 0];
+  $('weak-recent').setAttribute('aria-pressed', !settings.weakAll);
+  $('weak-all').setAttribute('aria-pressed', !!settings.weakAll);
   const td = ({ ok, n }) => {
     const el = document.createElement('td');
     el.textContent = n ? `${ok}/${n}` : '—';
@@ -675,11 +681,11 @@ function renderWeak() {
     ...(key === 'classic' ? Object.entries(TOPICS).map(([t, { name: topic }]) => row(topic, topics[t], 'topic')) : []),
     ...(key === 'trade' ? [row('兌或不兌', { guess: data.trade.judged.trade }, 'topic')] : []),
   ]));
-  const ranked = Object.keys(THEMES).flatMap((t) => ['win', 'draw', 'guess'].map((g) => ({ t, g, ...data[t][g] })))
+  const ranked = Object.keys(THEMES).flatMap((t) => ['win', 'draw', 'guess'].map((g) => ({ t, g, ...weakData[0].data[t][g] })))
     .filter((x) => x.n >= 5 && x.ok < x.n).sort((a, b) => a.ok / a.n - b.ok / b.n);
-  $('weak-note').textContent = ranked.length
-    ? `目前最弱：${THEMES[ranked[0].t]}${GOALS[ranked[0].g] ?? '判斷'}。出題類型選「加強弱點」會多出這類題目。`
-    : '同一項滿 5 題且有失敗時，會列出你最弱的項目。';
+  $('weak-note').textContent = `${settings.weakAll ? '' : `每一格各算最近 ${RECENT} 題。`}「加強弱點」一律依最近 ${RECENT} 題出題。${ranked.length
+    ? `目前最弱：${THEMES[ranked[0].t]}${GOALS[ranked[0].g] ?? '判斷'}。`
+    : '同一項滿 5 題且有失敗時，會列出你最弱的項目。'}`;
 }
 
 // 棋盤上目前顯示的局面：檢討中的，或對局本身
@@ -960,6 +966,23 @@ for (const el of $('settings').querySelectorAll('[name]')) {
     if (game) prepare(); // 條件變了就先在背景重出下一題
     render();
   };
+}
+
+// ---------- 分頁 ----------
+let playScroll = 0;
+function showTab(weak) {
+  if (weak === !$('page-weak').hidden) return;
+  if (weak) playScroll = scrollY;
+  $('page-play').hidden = weak;
+  $('page-weak').hidden = !weak;
+  $('tab-play').setAttribute('aria-pressed', !weak);
+  $('tab-weak').setAttribute('aria-pressed', weak);
+  scrollTo(0, weak ? 0 : playScroll);
+}
+$('tab-play').onclick = () => showTab(false);
+$('tab-weak').onclick = () => showTab(true);
+for (const [id, all] of [['weak-recent', false], ['weak-all', true]]) {
+  $(id).onclick = () => { settings.weakAll = all; save('settings', settings); paintWeak(); };
 }
 
 // ---------- 跨裝置同步 ----------

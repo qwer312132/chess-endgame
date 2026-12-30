@@ -178,22 +178,23 @@ export function mergeRecords(remote) {
 }
 
 const blank = () => ({ ok: 0, n: 0 });
+export const RECENT = 30; // 弱點統計的每一格預設只看最近幾題，加強弱點也依此出題，進步了才會很快反映出來
 /**
  * 依類型（by = 'theme'）或經典理論主題（by = 'topic'）統計：
  * { pawn: { win: { ok, n }, draw, guess, judged: { win, draw, loss, trade } }, ... }，
  * judged 是把 guess 依正確答案拆開；其中 trade 是該不該兌的回答，不算在 guess 裡。
- * 不含手動複習（同一題重做會讓數字失真）。
+ * 每一格各取最近 limit 題。不含手動複習（同一題重做會讓數字失真）。
  */
-export function summary(by = 'theme') {
+export function summary(by = 'theme', limit = RECENT) {
   const out = {};
   for (const k of Object.keys(by === 'topic' ? TOPICS : THEMES)) {
     out[k] = { win: blank(), draw: blank(), guess: blank(), judged: { win: blank(), draw: blank(), loss: blank(), trade: blank() } };
   }
-  for (const h of history) {
+  for (const h of history.toReversed()) { // 由新到舊
     const c = out[h[by]];
     if (!c) continue;
     for (const x of isGuess(h) ? [h.goal !== 'trade' && c.guess, c.judged[h.goal]] : [!h.review && c[h.goal]]) {
-      if (!x) continue;
+      if (!x || x.n >= limit) continue;
       x.n++;
       if (h.ok) x.ok++;
     }
