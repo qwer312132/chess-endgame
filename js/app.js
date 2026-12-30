@@ -182,7 +182,7 @@ function finishQuiz(ok) {
   if (game.counted) recordQuiz(game, ok, { lucky: game.saved });
   game.counted = false;
   game.over = { ok };
-  setStatus('這題只考判斷，到這裡就結束，可以在棋盤上自由研究。', ok ? 'good' : 'bad');
+  setStatus('這題只考判斷，到這裡就結束。', ok ? 'good' : 'bad');
   if (ok) offerRemoval();
   if (loss) {
     const other = { fen, goal: 'win', userColor: userColor === 'w' ? 'b' : 'w', cp: -cp || 0, theme, topic };
@@ -511,7 +511,7 @@ function studyMove(from, to, promotion) {
   try { uci = new Chess(cur.chess.fen()).move({ from, to, promotion }).lan; } catch { return; }
   if (cur.moves[cur.i] === uci) return seek(cur.i + 1);
   openView({
-    title: '自由研究', start: cur.start, moves: [...cur.moves.slice(0, cur.i), uci],
+    title: '', start: cur.start, moves: [...cur.moves.slice(0, cur.i), uci],
     from: Math.min(cur.from ?? cur.i, cur.i), back: cur.replay ? cur : cur.back,
   }, cur.i + 1);
 }
@@ -549,20 +549,23 @@ async function showLine(entry, kind) {
 
 function renderViewer() {
   const cur = game && line();
-  $('viewer').hidden = !view && !studying();
   if (!cur) {
+    $('viewer').hidden = true;
     for (const id of ['v-first', 'v-prev', 'v-next', 'v-last']) $(id).disabled = true;
     $('viewer-pos').textContent = '';
     return;
   }
   const { i, moves } = cur;
+  // 結束後翻看棋譜時，只有失誤那步需要說明
+  $('viewer').hidden = game.over ? cur.replay && !game.log[i - 1]?.slip : !view;
   $('v-first').disabled = $('v-prev').disabled = i === 0;
   $('v-next').disabled = $('v-last').disabled = i === moves.length;
   $('viewer-pos').textContent = i ? `第 ${i}/${moves.length} 步：${cur.chess.history().at(-1)}` : '起始局面';
   $('viewer-actions').replaceChildren();
   $('v-close').hidden = cur.replay && !!game.over;
   $('v-close').textContent = cur.replay ? '回到目前局面' : cur.back || game.over ? '回到棋譜' : '返回';
-  $('viewer-title').textContent = cur.title ?? (game.over ? '檢討與研究' : '之前的局面');
+  $('viewer-title').textContent = cur.title ?? (game.over ? '' : '之前的局面');
+  $('viewer-title').parentElement.hidden = !$('viewer-title').textContent;
   if (!cur.replay) { $('viewer-note').textContent = cur.note ?? `變化：${sanLine(cur.start, cur.moves, cur.from)}`; return; }
   if (!game.over) { $('viewer-note').textContent = '回到目前局面才能繼續下。'; return; } // 還在下，不透露評估
 
@@ -574,7 +577,7 @@ function renderViewer() {
     if (canSwap(entry)) addAction('換邊守和', () => swapSides(entry), $('viewer-actions'));
     addAction('對手如何懲罰', () => showLine(entry, 'punish'), $('viewer-actions'));
     addAction('正確走法', () => showLine(entry, 'right'), $('viewer-actions'));
-  } else $('viewer-note').textContent = '雙方的棋都可以直接在棋盤上走，和棋譜不同的走法會另開一條變化。';
+  }
 }
 
 /** 從第 from 步起的著法，寫成「12. Kd5 Kf7 13. Ke5」。 */

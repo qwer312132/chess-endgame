@@ -23,10 +23,12 @@ main.weak { display: block; max-width: 640px; margin: 0 auto; }
 p { margin: 0; }
 .muted { color: var(--muted); font-size: .88rem; }
 
-.board { position: relative; display: grid; grid-template: repeat(8, minmax(0, 1fr)) / repeat(8, minmax(0, 1fr)); aspect-ratio: 1; border-radius: 4px; overflow: hidden; user-select: none; touch-action: none; }
+.board { position: relative; display: grid; grid-template: repeat(8, minmax(0, 1fr)) / repeat(8, minmax(0, 1fr)); aspect-ratio: 1; border-radius: 4px; overflow: hidden; user-select: none; touch-action: pan-y pinch-zoom; }
 .sq { position: relative; display: flex; min-width: 0; min-height: 0; }
 .sq.l { background: var(--light); } .sq.d { background: var(--dark); }
 .sq img { width: 100%; height: 100%; pointer-events: none; }
+/* 手指按在能動的棋子或可走的格子上才是走子，其他地方可以捲動頁面 */
+.sq.mine, .sq.to, .editing .sq { touch-action: none; }
 .sq.mine { cursor: grab; }
 .sq.last { box-shadow: inset 0 0 0 100px rgb(226 190 70 / .45); }
 .sq.sel { box-shadow: inset 0 0 0 100px rgb(40 110 80 / .55); }

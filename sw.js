@@ -1,5 +1,5 @@
 // 離線支援：有網路就用最新檔案，連不上才用快取。
-const CACHE = 'endgame-v15';
+const CACHE = 'endgame-v16';
 const FILES = [
   './', 'style.css', 'manifest.webmanifest', 'icons/192.png', 'icons/512.png',
   'js/app.js', 'js/engine.js', 'js/evaluate.js', 'js/generator.js', 'js/progress.js', 'js/position.js', 'js/sync.js', 'js/classics.js', 'js/openers.js', 'js/trade-pool.js',
