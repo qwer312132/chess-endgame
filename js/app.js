@@ -98,7 +98,7 @@ async function nextPuzzle() {
   }
 }
 
-function start(puzzle, { counted = true, review = false, guess = false, prefix = '' } = {}) {
+function start(puzzle, { counted = true, review = false, guess = false, prefix = '', swapped = false } = {}) {
   guess ||= puzzle.goal === 'loss'; // 劣勢題只能考判斷，重練也一樣
   if (puzzle.topic !== game?.topic) { game = null; renderWeak(); } // 補上前一題沒更新的統計，見 renderWeak
   ticket++;
@@ -106,6 +106,7 @@ function start(puzzle, { counted = true, review = false, guess = false, prefix =
     ...puzzle, chess: new Chess(puzzle.fen), log: [], over: null, state: null,
     counted, // 這局是否還會列入成績
     review, guessing: guess, asking: !!puzzle.trade, slipped: false, // asking：還沒回答該不該兌
+    swapped, // 換邊守和的題目，見 opening
   };
   selected = hintMove = view = edit = null;
   $('ask').hidden = true;
@@ -184,12 +185,23 @@ function finishQuiz(ok) {
   game.over = { ok };
   setStatus('這題只考判斷，到這裡就結束。', ok ? 'good' : 'bad');
   if (ok) offerRemoval();
-  const other = { fen, goal: loss ? 'win' : 'draw', userColor: userColor === 'w' ? 'b' : 'w', cp: -cp || 0, theme, topic };
-  addAction(loss ? '換邊贏贏看' : '換邊守守看', () => start(other, { prefix: loss ? '換邊取勝：' : '換邊守和：' }));
+  if (loss) {
+    const other = { fen, goal: 'win', userColor: userColor === 'w' ? 'b' : 'w', cp: -cp || 0, theme, topic };
+    addAction('換邊贏贏看', () => start(other, { prefix: '換邊取勝：' }));
+  } else addAction('換邊守和', () => holdOther(otherSide()));
   if (!loss) addAction('不信，我要贏贏看', () => $('retry').click());
   renderProgress();
   render();
 }
+
+// 均勢題結束後，可以從同一個局面改執對方，看看另一邊自己守不守得住
+function otherSide() {
+  const { fen, cp } = game;
+  const userColor = game.userColor === 'w' ? 'b' : 'w';
+  const theme = game.theme === 'classic' ? 'classic' : classify(parseFen(fen).board, userColor); // 換邊後就不是兌子題了
+  return { fen, goal: 'draw', userColor, cp: -cp || 0, theme, topic: game.topic };
+}
+const holdOther = (puzzle) => start(puzzle, { swapped: true, prefix: '換邊守和：' });
 
 // 大優走成均勢後，那個局面輪到對手走，正好是一道守和題：換邊讓使用者親自守守看
 const canSwap = (entry) => game.goal === 'win' && game.theme !== 'mate' && entry.cp != null && Math.abs(entry.cp) <= 100;
@@ -200,7 +212,7 @@ function swapSides(entry) {
   const theme = game.theme === 'trade' ? classify(parseFen(c.fen()).board, c.turn()) : game.theme; // 換邊後就不是兌子題了
   start(
     { fen: c.fen(), goal: 'draw', userColor: c.turn(), cp: entry.cp ? -entry.cp : 0, theme, topic: game.topic },
-    { prefix: `換邊守和：${entry.san} 之後其實已經是均勢，換你守守看。` },
+    { prefix: `換邊守和：${entry.san} 之後其實已經是均勢，換你守守看。`, swapped: true },
   );
 }
 
@@ -261,6 +273,8 @@ function finish(result) {
   if (ok) offerRemoval();
   addAction('逐步檢討', () => openReplay(slip ? game.log.indexOf(slip) + 1 : game.log.length));
   if (slip && canSwap(slip)) addAction('換邊守和', () => swapSides(slip));
+  // 理論題換過去變成子力較多的一方，就沒什麼好守的
+  if (game.goal === 'draw' && !game.swapped && !isQuiz(otherSide())) addAction('換邊守和', () => holdOther(otherSide()));
   if (slip) addAction('回到失誤處再下', () => rewindTo(game.log.indexOf(slip)));
   render();
 }
@@ -297,7 +311,10 @@ async function opponentMove(g, my) {
   return true;
 }
 
-/** 自訂盤面可能是對手先走。 */
+/**
+ * 自訂盤面或換邊後可能是對手先走。換邊守和時，對手走完第一步的局面才是題目：
+ * 守不住就把這個局面存進錯題本，之後複習由使用者先走，也不會換成別的應著。
+ */
 async function opening() {
   const g = game;
   if (g.chess.turn() === g.userColor) return;
@@ -307,7 +324,13 @@ async function opening() {
   render();
   try {
     if (!(await opponentMove(g, my)) || checkEnd()) return;
-    setStatus('輪到你走。');
+    if (g.swapped) {
+      const { san, uci } = g.log.pop();
+      g.fen = g.chess.fen();
+      g.chess = new Chess(g.fen);
+      g.lead = uci; // 只用來在棋盤上標示
+      setStatus(`對手走了 ${san}，輪到你走。`);
+    } else setStatus('輪到你走。');
   } catch (e) {
     if (my !== ticket) return;
     busy = false;
@@ -684,7 +707,7 @@ function render() {
   $('custom').disabled = has && busy;
   // 還在下的時候不透露這題是不是錯題
   const known = has && (game.over || game.saved) && findMistake(game);
-  $('save').disabled = !has || !!(known && !known.streak);
+  $('save').disabled = !has || (game.swapped && busy && !game.log.length) || !!(known && !known.streak);
   $('save').textContent = !known ? '加入錯題本' : known.streak ? '重新計次' : '已在錯題本';
   $('hint').disabled = !myTurn();
   $('show').disabled = !has || busy || game.guessing || game.asking || shown().isGameOver() || shown().turn() !== game.userColor;
@@ -709,7 +732,7 @@ function render() {
 function renderBoard() {
   const c = edit ? null : shown();
   const black = (edit ? edit.me : game?.userColor) === 'b';
-  const last = edit ? null : view ? view.moves[view.i - 1] : game?.log.at(-1)?.uci;
+  const last = edit ? null : view ? view.moves[view.i - 1] : game?.log.at(-1)?.uci ?? game?.lead;
   const targets = selected ? c.moves({ square: selected, verbose: true }) : [];
   const squares = [];
   for (let i = 0; i < 64; i++) {
@@ -916,7 +939,7 @@ addEventListener('keydown', (e) => {
 addEventListener('pagehide', leaveGame); // 失誤後直接關掉也要記進錯題本
 $('retry').onclick = () => {
   leaveGame();
-  start(puzzleOf(game), { counted: false });
+  start(puzzleOf(game), { counted: false, swapped: game.swapped });
 };
 $('undo').onclick = () => rewindTo(game.log.findLastIndex((m) => m.mine));
 $('hint').onclick = showHint;
