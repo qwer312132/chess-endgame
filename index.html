@@ -16,14 +16,18 @@
 <main id="page-play">
   <section class="play">
     <div id="board" class="board" aria-label="棋盤"></div>
+    <div id="eval" class="eval" hidden>
+      <div id="eval-bar" class="bar" role="img"><div id="eval-fill"></div></div>
+      <p id="eval-text"><b id="eval-score"></b><span id="eval-best"></span></p>
+    </div>
     <p class="fen"><code id="fen"></code><button id="copy" class="link">複製 FEN</button></p>
   </section>
 
   <section class="side">
-    <header>
-      <h1>殘局訓練器</h1>
-      <p id="stats" class="muted"></p>
-    </header>
+    <div id="nav" class="nav" role="group" aria-label="逐步檢討">
+      <button id="v-first" aria-label="最前">⏮</button><button id="v-prev" aria-label="上一步">◀</button><button id="v-next" aria-label="下一步">▶</button><button id="v-last" aria-label="最後">⏭</button>
+      <span id="viewer-pos"></span>
+    </div>
 
     <div id="editor" class="editor" hidden>
       <p><b>自訂盤面</b></p>
@@ -58,12 +62,9 @@
 
     <div id="viewer" class="analysis" hidden>
       <p><b id="viewer-title"></b></p>
-      <div class="actions nav">
-        <button id="v-first" aria-label="最前">⏮</button><button id="v-prev" aria-label="上一步">◀</button><button id="v-next" aria-label="下一步">▶</button><button id="v-last" aria-label="最後">⏭</button><button id="v-close">返回</button>
-      </div>
-      <p id="viewer-pos"></p>
       <p id="viewer-note"></p>
       <p id="viewer-actions"></p>
+      <button id="v-close">返回</button>
     </div>
 
     <div class="actions">

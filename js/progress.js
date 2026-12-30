@@ -142,11 +142,6 @@ export function count(...keys) {
   for (const k of keys) counts[device][k]++;
   write('counts', counts);
 }
-export function totals() {
-  const out = pickCounts();
-  for (const c of Object.values(counts)) for (const k of COUNTS) out[k] += c[k];
-  return out;
-}
 
 // ---------- 合併 ----------
 const byKey = (key) => (a, b) => (key(a) < key(b) ? -1 : 1);

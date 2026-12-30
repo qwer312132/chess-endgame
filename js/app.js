@@ -6,7 +6,7 @@ import { generate } from './generator.js';
 import { pickOpener } from './openers.js';
 import {
   THEMES, GOALS, MASTERED, RECENT, addMistake, allMistakes, count, findMistake, mateKind, mistakeTurn, pickMistake, recordGuess, recordQuiz, recordResult, recordTrade, removeMistake,
-  summary, topicWeights, totals, weakWeights,
+  summary, topicWeights, weakWeights,
 } from './progress.js';
 import { connect, disconnect, onSync, syncNow, syncState } from './sync.js';
 import { checkPosition, classify, disguise, parseFen, toFen } from './position.js';
@@ -33,7 +33,7 @@ let ticket = 0; // 每次換題/悔棋就加一，讓過期的非同步結果失
 let selected = null;
 let hintMove = null;
 let busy = false;
-let view = null; // 檢討畫面，見 openView
+let view = null; // 檢討或研究中的畫面，見 openView；null 就是對局目前的局面
 let lineTicket = 0;
 let edit = null; // 自訂盤面編輯中，見 openEditor
 
@@ -182,7 +182,7 @@ function finishQuiz(ok) {
   if (game.counted) recordQuiz(game, ok, { lucky: game.saved });
   game.counted = false;
   game.over = { ok };
-  setStatus('這題只考判斷，到這裡就結束。', ok ? 'good' : 'bad');
+  setStatus('這題只考判斷，到這裡就結束，可以在棋盤上自由研究。', ok ? 'good' : 'bad');
   if (ok) offerRemoval();
   if (loss) {
     const other = { fen, goal: 'win', userColor: userColor === 'w' ? 'b' : 'w', cp: -cp || 0, theme, topic };
@@ -270,7 +270,7 @@ function finish(result) {
   const outcome = result.win ? '獲勝' : result.draw ? '和棋' : '輸棋';
   setStatus(`${ok ? '成功' : '失敗'}：${result.text}，${outcome}。${slip ? `失誤在 ${slip.label}。` : ''}`, ok ? 'good' : 'bad');
   if (ok) offerRemoval();
-  addAction('逐步檢討', () => openReplay(slip ? game.log.indexOf(slip) + 1 : game.log.length));
+  if (slip) addAction('看失誤那步', () => openReplay(game.log.indexOf(slip) + 1));
   if (slip && canSwap(slip)) addAction('換邊守和', () => swapSides(slip));
   // 理論題換過去變成子力較多的一方，就沒什麼好守的
   if (game.goal === 'draw' && !game.swapped && !isQuiz(otherSide())) addAction('換邊守和', () => holdOther(otherSide()));
@@ -387,6 +387,7 @@ async function userMove(from, to, promotion) {
     g.chess.undo();
     g.log.pop();
     g.state = null;
+    if (view?.replay) view = null;
     busy = false;
     setStatus(`對手無法應著：${e.message}`, 'bad');
     render();
@@ -465,8 +466,12 @@ async function showAnalysis(fen = shown().fen()) {
   } catch (e) { if (my === ticket) box.textContent = `無法分析：${e.message}`; }
 }
 
-// ---------- 檢討：在棋盤上逐步看棋譜或引擎變化 ----------
-// view = { title, start, moves: [uci], i, replay, chess, note }，i 是已走的步數
+// ---------- 檢討：在棋盤上逐步看棋譜、引擎變化或自己研究的變化 ----------
+// view = { title, start, moves: [uci], i, replay, chess, note, from, back }，i 是已走的步數，from 是變化從第幾步開始
+// 棋譜直接讀對局紀錄，翻看舊局面時對手剛好走完也不會漏掉
+const mainLine = () => ({ replay: true, get start() { return game.fen; }, get moves() { return game.log.map((m) => m.uci); } });
+const line = () => view ?? Object.assign(mainLine(), { i: game.log.length, chess: game.chess });
+const studying = () => !!game?.over && !edit; // 結束後雙方的棋都可以自由走
 function openView(v, i) {
   lineTicket++;
   selected = hintMove = null;
@@ -475,7 +480,15 @@ function openView(v, i) {
   seek(i);
 }
 function seek(i) {
+  if (!game || edit) return;
+  selected = hintMove = null;
+  $('analysis').hidden = true;
+  view ??= mainLine();
   view.i = Math.max(0, Math.min(view.moves.length, i));
+  if (view.replay && !game.over && view.i === view.moves.length) { // 回到最新局面，繼續下
+    view = null;
+    return render();
+  }
   view.chess = new Chess(view.start);
   for (const m of view.moves.slice(0, view.i)) view.chess.move(m);
   render();
@@ -488,7 +501,19 @@ function closeView() {
   else render();
 }
 function openReplay(i) {
-  openView({ title: '逐步檢討', start: game.fen, moves: game.log.map((m) => m.uci), replay: true }, i);
+  view = mainLine();
+  seek(i);
+}
+/** 結束後在目前顯示的局面走一步；和棋譜不同就開成一條變化。 */
+function studyMove(from, to, promotion) {
+  const cur = line();
+  let uci;
+  try { uci = new Chess(cur.chess.fen()).move({ from, to, promotion }).lan; } catch { return; }
+  if (cur.moves[cur.i] === uci) return seek(cur.i + 1);
+  openView({
+    title: '自由研究', start: cur.start, moves: [...cur.moves.slice(0, cur.i), uci],
+    from: Math.min(cur.from ?? cur.i, cur.i), back: cur.replay ? cur : cur.back,
+  }, cur.i + 1);
 }
 
 /** kind: 'punish' 看對手如何利用失誤；'right' 看正確走法與後續。 */
@@ -499,12 +524,13 @@ async function showLine(entry, kind) {
   const back = view?.replay ? view : view?.back;
   const c = new Chess(entry.fenBefore);
   if (kind === 'punish') c.move(entry.uci);
+  const inViewer = view || game.over;
   $('viewer-note').textContent = '計算中…';
-  if (!view) setStatus('計算中…');
+  if (!inViewer) setStatus('計算中…');
   try {
     const { lines } = c.isGameOver() ? { lines: [] } : await playEngine.search({ fen: c.fen(), movetime: 1500 });
     if (mine !== lineTicket || my !== ticket) return;
-    if (!view) setStatus(game.over ? '' : '看完按「返回」繼續。');
+    if (!inViewer) setStatus('看完按「返回」繼續。');
     const moves = kind === 'punish' ? [entry.uci] : [];
     for (const uci of (lines[0]?.pv ?? []).slice(0, 12)) {
       try { c.move(uci); } catch { break; }
@@ -513,26 +539,32 @@ async function showLine(entry, kind) {
     const cp = (lines[0]?.cp ?? 0) * (kind === 'punish' ? -1 : 1);
     openView({
       title: kind === 'punish' ? `${entry.san} 之後，對手可以這樣下` : '正確走法與後續',
-      start: entry.fenBefore, moves, back,
+      start: entry.fenBefore, moves, back, from: 0,
       note: lines.length ? `這條變化的評估：${formatCp(cp)}` : '這步讓棋局直接結束。',
     }, 1);
   } catch (e) {
-    if (mine === lineTicket && my === ticket) (view ? $('viewer-note') : $('status')).textContent = `無法分析：${e.message}`;
+    if (mine === lineTicket && my === ticket) (inViewer ? $('viewer-note') : $('status')).textContent = `無法分析：${e.message}`;
   }
 }
 
 function renderViewer() {
-  $('viewer').hidden = !view;
-  if (!view) return;
-  const { i, moves } = view;
-  $('viewer-title').textContent = view.title;
+  const cur = game && line();
+  $('viewer').hidden = !view && !studying();
+  if (!cur) {
+    for (const id of ['v-first', 'v-prev', 'v-next', 'v-last']) $(id).disabled = true;
+    $('viewer-pos').textContent = '';
+    return;
+  }
+  const { i, moves } = cur;
   $('v-first').disabled = $('v-prev').disabled = i === 0;
   $('v-next').disabled = $('v-last').disabled = i === moves.length;
-  $('v-close').textContent = view.back ? '回到檢討' : '返回';
-  const played = view.chess.history();
-  $('viewer-pos').textContent = i ? `第 ${i}/${moves.length} 步：${played.at(-1)}` : '起始局面';
+  $('viewer-pos').textContent = i ? `第 ${i}/${moves.length} 步：${cur.chess.history().at(-1)}` : '起始局面';
   $('viewer-actions').replaceChildren();
-  if (!view.replay) { $('viewer-note').textContent = view.note; return; }
+  $('v-close').hidden = cur.replay && !!game.over;
+  $('v-close').textContent = cur.replay ? '回到目前局面' : cur.back || game.over ? '回到棋譜' : '返回';
+  $('viewer-title').textContent = cur.title ?? (game.over ? '檢討與研究' : '之前的局面');
+  if (!cur.replay) { $('viewer-note').textContent = cur.note ?? `變化：${sanLine(cur.start, cur.moves, cur.from)}`; return; }
+  if (!game.over) { $('viewer-note').textContent = '回到目前局面才能繼續下。'; return; } // 還在下，不透露評估
 
   const evals = [game.cp, ...game.log.map((m) => m.cp)];
   const known = (n) => evals.slice(0, n + 1).findLast((x) => x != null);
@@ -542,7 +574,61 @@ function renderViewer() {
     if (canSwap(entry)) addAction('換邊守和', () => swapSides(entry), $('viewer-actions'));
     addAction('對手如何懲罰', () => showLine(entry, 'punish'), $('viewer-actions'));
     addAction('正確走法', () => showLine(entry, 'right'), $('viewer-actions'));
-  } else $('viewer-note').textContent = `評估 ${formatCp(known(i))}（以你的角度）`;
+  } else $('viewer-note').textContent = '雙方的棋都可以直接在棋盤上走，和棋譜不同的走法會另開一條變化。';
+}
+
+/** 從第 from 步起的著法，寫成「12. Kd5 Kf7 13. Ke5」。 */
+function sanLine(start, moves, from = 0) {
+  const c = new Chess(start);
+  const out = [];
+  moves.forEach((uci, i) => {
+    const [, turn, , , , no] = c.fen().split(' ');
+    const { san } = c.move(uci);
+    if (i >= from) out.push((turn === 'w' ? `${no}. ` : i === from ? `${no}… ` : '') + san);
+  });
+  return out.join(' ');
+}
+
+// ---------- 結束後的 Stockfish 評估 ----------
+let study = null; // 正在評估的局面 { key, turn, fen, abort, info, end, error }，info 的 cp 以輪走方為準
+const evaluated = new Map(); // 看過的局面不用重算
+
+function renderEval() {
+  const cur = studying() ? line() : null;
+  $('eval').hidden = !cur;
+  const moves = cur?.moves.slice(0, cur.i);
+  const key = cur && `${cur.start} ${moves.join(' ')}`;
+  if (key === (study?.key ?? null)) return;
+  study?.abort.abort();
+  if (!cur) { study = null; evaluated.clear(); return; }
+  const c = cur.chess;
+  const s = study = { key, turn: c.turn(), fen: c.fen(), abort: new AbortController(), info: evaluated.get(key) };
+  if (!c.moves().length) s.end = c.isCheckmate() ? '將殺' : '逼和';
+  else if (!s.info) {
+    playEngine.search({
+      fen: cur.start, moves, movetime: 2000, signal: s.abort.signal,
+      onInfo: (info) => { s.info = info; if (study === s) paintEval(); },
+    }).then(({ lines }) => { if (study === s && lines[0]) evaluated.set(key, lines[0]); })
+      .catch((e) => { s.error = e.message; if (study === s) paintEval(); });
+  }
+  paintEval();
+}
+
+function paintEval() {
+  const { info, end, error, turn, fen } = study;
+  const mine = turn === game.userColor;
+  $('eval-bar').className = `bar ${game.userColor === 'b' ? 'black' : ''}`; // 左邊是你的顏色
+  if (end || info) {
+    const cp = (end === '逼和' ? 0 : end ? -100000 : info.cp) * (mine ? 1 : -1) || 0;
+    const mate = 100000 - Math.abs(cp);
+    const score = end ?? (mate < 10000 ? `${mate} 步內${cp > 0 ? '可將殺' : '被將殺'}` : formatCp(cp));
+    $('eval-score').textContent = score;
+    $('eval-fill').style.width = `${mate < 10000 ? (cp > 0 ? 100 : 0) : 100 / (1 + Math.exp(-0.00368 * cp))}%`;
+    $('eval-bar').setAttribute('aria-label', `評估 ${score}（以你的角度）`);
+  } else $('eval-score').textContent = error ? '' : '計算中…';
+  $('eval-best').textContent = error ? `無法分析：${error}`
+    : !end && info ? `${mine ? '你' : '對手'}的最佳走法：${sanLine(fen, info.pv.slice(0, 5))}` : '';
+  renderMarks();
 }
 
 // ---------- 自訂盤面 ----------
@@ -632,8 +718,6 @@ function addAction(text, fn, parent = $('status')) {
   parent.append(' ', b);
 }
 function renderProgress() {
-  const { guessOk, guessN } = totals();
-  $('stats').textContent = guessN ? `判斷正確 ${guessOk}/${guessN}` : '';
   renderWeak();
 
   // 錯題本
@@ -692,6 +776,7 @@ function paintWeak() {
 const shown = () => view?.chess ?? game?.chess;
 
 function render() {
+  renderEval();
   renderBoard();
   renderViewer();
   renderEditor();
@@ -726,10 +811,8 @@ function render() {
     const [, turn, , , , no] = m.fenBefore.split(' ');
     const text = (turn === 'w' ? `${no}. ` : i === 0 ? `${no}… ` : '') + m.san + (m.slip && showSlips ? '？' : '');
     if (m.slip && showSlips) li.className = 'slip';
-    if (game.over) {
-      addAction(text, () => openReplay(i + 1), li);
-      if (view?.replay && view.i === i + 1) li.classList.add('now');
-    } else li.textContent = text;
+    addAction(text, () => openReplay(i + 1), li);
+    if (line().replay && line().i === i + 1) li.classList.add('now');
     return li;
   }));
 }
@@ -737,7 +820,8 @@ function render() {
 function renderBoard() {
   const c = edit ? null : shown();
   const black = (edit ? edit.me : game?.userColor) === 'b';
-  const last = edit ? null : view ? view.moves[view.i - 1] : game?.log.at(-1)?.uci ?? game?.lead;
+  const cur = !edit && game ? line() : null;
+  const last = cur && (cur.moves[cur.i - 1] ?? (cur.replay ? game.lead : null));
   const targets = selected ? c.moves({ square: selected, verbose: true }) : [];
   const squares = [];
   for (let i = 0; i < 64; i++) {
@@ -754,11 +838,10 @@ function renderBoard() {
       img.alt = `${name} ${COLOR[piece.color]}${NAME[piece.type]}`;
       img.draggable = false;
       el.append(img);
-      if (!edit && piece.color === game.userColor && myTurn()) el.classList.add('mine');
+      if (!edit && piece.color === movable()) el.classList.add('mine');
       if (c && piece.type === 'k' && piece.color === c.turn() && c.isCheck()) el.classList.add('check');
     }
     if (last && (last.startsWith(name) || last.slice(2, 4) === name)) el.classList.add('last');
-    if (hintMove && (hintMove.startsWith(name) || hintMove.slice(2, 4) === name)) el.classList.add('hint');
     if (selected === name) el.classList.add('sel');
     const t = targets.find((m) => m.to === name);
     if (t) el.classList.add('to', ...(t.captured ? ['cap'] : []));
@@ -799,7 +882,8 @@ function renderMarks() {
   if (key !== marksFor) { marksFor = key; marks.clear(); }
   const all = new Set(marks);
   if (draft) all.add(draft);
-  marksLayer.innerHTML = [...all].map(markShape).join('');
+  const best = hintMove ?? (!study?.end && study?.info?.uci); // 提示或結束後的最佳走法
+  marksLayer.innerHTML = (best ? `<g class="best">${markShape(best.slice(0, 4))}</g>` : '') + [...all].map(markShape).join('');
 }
 
 $('board').addEventListener('contextmenu', (e) => e.preventDefault());
@@ -832,19 +916,24 @@ $('board').addEventListener('pointerdown', (e) => {
 // ---------- 走子：點選或拖曳 ----------
 const squareAt = (x, y) => document.elementFromPoint(x, y)?.closest?.('.sq')?.dataset.sq;
 
+// 現在可以動哪一方的棋子
+const movable = () => (studying() ? shown().turn() : myTurn() ? game.userColor : null);
+
 function tryMove(from, to) {
-  const options = game.chess.moves({ square: from, verbose: true }).filter((m) => m.to === to);
+  const play = game.over ? studyMove : userMove;
+  const options = shown().moves({ square: from, verbose: true }).filter((m) => m.to === to);
   if (!options.length) return false;
-  if (options[0].promotion) askPromotion((p) => userMove(from, to, p));
-  else userMove(from, to);
+  if (options[0].promotion) askPromotion((p) => play(from, to, p));
+  else play(from, to);
   return true;
 }
 
 function askPromotion(done) {
   const dlg = $('promo');
+  const color = shown().turn();
   dlg.replaceChildren(...['q', 'r', 'b', 'n'].map((p) => {
     const b = document.createElement('button');
-    b.innerHTML = `<img src="vendor/pieces/${game.userColor}${p.toUpperCase()}.svg" alt="${NAME[p]}">`;
+    b.innerHTML = `<img src="vendor/pieces/${color}${p.toUpperCase()}.svg" alt="${NAME[p]}">`;
     b.onclick = () => { dlg.close(); done(p); };
     return b;
   }));
@@ -852,12 +941,12 @@ function askPromotion(done) {
 }
 
 $('board').addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !(edit || myTurn())) return;
+  if (e.button !== 0 || !(edit || movable())) return;
   const sq = squareAt(e.clientX, e.clientY);
   if (!sq) return;
   if (edit) return editSquare(sq);
   if (selected && sq !== selected && tryMove(selected, sq)) return;
-  const own = game.chess.get(sq)?.color === game.userColor;
+  const own = shown().get(sq)?.color === movable();
   const wasSelected = selected === sq;
   selected = own ? sq : null;
   renderBoard();
@@ -865,6 +954,7 @@ $('board').addEventListener('pointerdown', (e) => {
 
   const cell = $('board').querySelector(`[data-sq=${sq}]`);
   const my = ticket;
+  const fen = shown().fen();
   let ghost = null;
   const move = (ev) => {
     if (!ghost && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 5) return;
@@ -884,7 +974,7 @@ $('board').addEventListener('pointerdown', (e) => {
     removeEventListener('pointercancel', end);
     ghost?.remove();
     cell.classList.remove('lifted');
-    if (my !== ticket) return;
+    if (my !== ticket || fen !== shown()?.fen()) return; // 拖到一半換了局面
     if (ghost && ev.type === 'pointerup') {
       const to = squareAt(ev.clientX, ev.clientY);
       if (to && to !== sq) tryMove(sq, to);
@@ -932,14 +1022,15 @@ $('guess-loss').onclick = () => answerGuess('loss');
 $('trade-yes').onclick = () => answerTrade(true);
 $('trade-no').onclick = () => answerTrade(false);
 $('v-first').onclick = () => seek(0);
-$('v-prev').onclick = () => seek(view.i - 1);
-$('v-next').onclick = () => seek(view.i + 1);
-$('v-last').onclick = () => seek(view.moves.length);
+$('v-prev').onclick = () => seek(line().i - 1);
+$('v-next').onclick = () => seek(line().i + 1);
+$('v-last').onclick = () => seek(line().moves.length);
 $('v-close').onclick = closeView;
 addEventListener('keydown', (e) => {
-  if (!view || e.target.matches('select, input')) return;
-  if (e.key === 'ArrowLeft') seek(view.i - 1);
-  else if (e.key === 'ArrowRight') seek(view.i + 1);
+  const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (!step || !game || e.altKey || e.ctrlKey || e.metaKey || $('page-play').hidden || $('promo').open || e.target.matches?.('select, input')) return;
+  const i = line().i + step;
+  if (i >= 0 && i <= line().moves.length) seek(i);
 });
 addEventListener('pagehide', leaveGame); // 失誤後直接關掉也要記進錯題本
 $('retry').onclick = () => {

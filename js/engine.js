@@ -39,10 +39,14 @@ export class Engine {
     });
   }
 
-  /** 回傳 { best, lines: [{ uci, cp, pv }] }，cp 以輪走方為準，將殺以 ±100000 附近的值表示。 */
-  search({ fen, moves = [], movetime = 500, multipv = 1, searchmoves = null }) {
+  /** 回傳 { best, lines: [{ uci, cp, pv }] }，cp 以輪走方為準，將殺以 ±100000 附近的值表示。
+   * signal 可以中途停止搜尋；onInfo 在搜尋途中收到目前的 lines 項目。 */
+  search({ fen, moves = [], movetime = 500, multipv = 1, searchmoves = null, signal = null, onInfo = null }) {
     const run = async () => {
       await this.ready;
+      if (signal?.aborted) return { best: null, lines: [] };
+      const stop = () => this.worker.postMessage('stop');
+      signal?.addEventListener('abort', stop);
       const lines = new Map();
       const done = await this.#talk(
         [
@@ -57,9 +61,11 @@ export class Engine {
           if (!m || / (upper|lower)bound /.test(l)) return;
           const v = Number(m[2]);
           const cp = m[1] === 'cp' ? v : v > 0 ? MATE - v : -MATE - v;
-          lines.set(Number(l.match(/ multipv (\d+)/)?.[1] ?? 1), { uci: m[3].split(' ')[0], cp, pv: m[3].trim().split(' ') });
+          const found = { uci: m[3].split(' ')[0], cp, pv: m[3].trim().split(' ') };
+          lines.set(Number(l.match(/ multipv (\d+)/)?.[1] ?? 1), found);
+          onInfo?.(found);
         },
-      );
+      ).finally(() => signal?.removeEventListener('abort', stop));
       const best = done.split(' ')[1];
       return {
         best: best === '(none)' ? null : best,
