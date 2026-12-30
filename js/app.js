@@ -120,21 +120,23 @@ function start(puzzle, { counted = true, review = false, guess = false, prefix =
 }
 const whoStarts = () => `你執${COLOR[game.userColor]}${game.chess.turn() === game.userColor ? '先走' : '，對手先走'}。`;
 
-function reveal(prefix = '') {
+// ok：剛才答對與否，決定標題顏色；沒有作答就不上色
+function reveal(prefix = '', ok = null) {
   const { goal, cp } = game;
   const hold = Number(settings.hold);
+  const cls = ok === null ? '' : ok ? 'good' : 'bad';
   const detail = `${prefix}${whoStarts()}Stockfish 評估 ${formatCp(cp)}。`;
-  if (goal === 'win') setVerdict('win', '你大優，目標：取勝', detail);
-  else if (goal === 'loss') setVerdict('loss', '你劣勢，正常下會輸', detail);
-  else setVerdict('draw', '均勢，目標：守和', `${detail}${hold ? `撐過 ${hold} 步不敗就算成功。` : ''}`);
+  if (goal === 'win') setVerdict(cls, '你大優，目標：取勝', detail);
+  else if (goal === 'loss') setVerdict(cls, '你劣勢，正常下會輸', detail);
+  else setVerdict(cls, '均勢，目標：守和', `${detail}${hold ? `撐過 ${hold} 步不敗就算成功。` : ''}`);
   setStatus('輪到你走。');
 }
 
 /** 公布目標；兌子題接著問該不該兌。 */
-function begin(prefix) {
-  reveal(prefix);
+function begin(prefix, ok) {
+  reveal(prefix, ok);
   if (!game.asking) return;
-  setVerdict($('verdict').classList[1], $('verdict-title').textContent, $('verdict-detail').textContent + `現在可以用 ${game.trade.san} 兌子，該不該兌？`);
+  $('verdict-detail').textContent += `現在可以用 ${game.trade.san} 兌子，該不該兌？`;
   setStatus('');
 }
 
@@ -150,7 +152,7 @@ function answerTrade(yes) {
   }
   const win = goal === 'win';
   const why = should ? `該兌，不兌就${win ? '贏不了' : '守不住'}` : `不該兌，${san} 之後就${win ? '贏不了' : '守不住'}`;
-  reveal(`${ok ? '答對了' : '答錯了，已放進錯題本'}：${why}。`);
+  reveal(`${ok ? '答對了' : '答錯了，已放進錯題本'}：${why}。`, ok);
   renderProgress();
   render();
 }
@@ -165,7 +167,7 @@ function answerGuess(goal) {
     game.saved = true; // 判斷錯了，這局下成功也不算連對
   }
   if (isQuiz(game)) return finishQuiz(ok);
-  begin(ok ? '判斷正確！' : '判斷錯誤，已放進錯題本。');
+  begin(ok ? '判斷正確！' : '判斷錯誤，已放進錯題本。', ok);
   renderProgress();
   render();
   opening();
@@ -173,10 +175,10 @@ function answerGuess(goal) {
 
 // 劣勢題和子力較多的理論和棋只考判斷，不列入取勝、守和成績，但一樣算錯題本的連對
 function finishQuiz(ok) {
-  reveal(ok ? '判斷正確！' : '判斷錯誤，已放進錯題本。');
+  reveal(ok ? '判斷正確！' : '判斷錯誤，已放進錯題本。', ok);
   const { fen, goal, userColor, cp, theme, topic } = game;
   const loss = goal === 'loss';
-  if (!loss) setVerdict('draw', '均勢，雖然你子力較多', $('verdict-detail').textContent.replace(/撐過.*$/, ''));
+  if (!loss) setVerdict(ok ? 'good' : 'bad', '均勢，雖然你子力較多', $('verdict-detail').textContent.replace(/撐過.*$/, ''));
   if (game.counted) recordQuiz(game, ok, { lucky: game.saved });
   game.counted = false;
   game.over = { ok };

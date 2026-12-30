@@ -1,12 +1,12 @@
 :root {
   --bg: #eef0ee; --panel: #fbfcfb; --ink: #1d2522; --muted: #5c6762; --line: #d0d7d3;
-  --accent: #1f5f4a; --on-accent: #fff; --good: #1d6b43; --bad: #a92f22; --draw: #7a5a0c;
+  --accent: #1f5f4a; --on-accent: #fff; --good: #1d6b43; --bad: #a92f22;
   --light: #e6e3d6; --dark: #7d9a8c; color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #161b19; --panel: #1f2623; --ink: #e5eae7; --muted: #9ba8a2; --line: #37423d;
-    --accent: #7fc4a8; --on-accent: #10201a; --good: #7fd0a0; --bad: #f0917f; --draw: #dfba62;
+    --accent: #7fc4a8; --on-accent: #10201a; --good: #7fd0a0; --bad: #f0917f;
     --light: #cfcdc0; --dark: #668376; color-scheme: dark;
   }
 }
@@ -45,7 +45,7 @@ a, .link { color: var(--accent); }
 .verdict .actions { clear: left; padding-top: 10px; }
 .verdict strong { display: block; font-size: 1.3rem; line-height: 1.35; }
 .verdict span { color: var(--muted); font-size: .9rem; }
-.verdict.win strong { color: var(--good); } .verdict.draw strong { color: var(--draw); } .verdict.loss strong { color: var(--bad); }
+.verdict.good strong { color: var(--good); } .verdict.bad strong { color: var(--bad); }
 .status { min-height: 1.6em; }
 .status.good { color: var(--good); font-weight: 600; } .status.bad { color: var(--bad); font-weight: 600; }
 
