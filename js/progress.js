@@ -1,5 +1,6 @@
 // 練習紀錄：每題結果、弱點統計、錯題本。存在這台裝置的 localStorage，有設定同步時由 sync.js 和其他裝置合併。
 import { TOPICS } from './classics.js';
+import { canonicalFen } from './position.js';
 
 export const THEMES = { pawn: '兵殘局', rook: '車殘局', minor: '輕子殘局', queen: '后殘局', mixed: '不同子力', classic: '經典理論', trade: '該不該兌', mate: '基本將殺' };
 export const GOALS = { win: '取勝', draw: '守和', loss: '劣勢' }; // 劣勢題只考判斷
@@ -25,8 +26,8 @@ let changed = () => {};
 export const onRecordsChanged = (fn) => { changed = fn; };
 
 let history = read('history');
-// 練的是同一套技巧，所以每種基本將殺在錯題本裡只算一題，留最近一次的局面；其他題目以局面區分
-const bookKey = (m) => (mateKind(m) ? `mate|${mateKind(m)}` : `${m.fen}|${m.goal}`);
+// 練的是同一套技巧，所以每種基本將殺在錯題本裡只算一題，留最近一次的局面；其他題目以局面區分，左右翻轉或黑白互換後仍是同一題
+const bookKey = (m) => (mateKind(m) ? `mate|${mateKind(m)}` : `${canonicalFen(m.fen)}|${m.goal}`);
 const newer = (a, b) => {
   if (a.at !== b.at) return a.at > b.at ? a : b;
   if (a.streak !== b.streak) return (a.streak ?? 0) < (b.streak ?? 0) ? a : b;
@@ -64,8 +65,8 @@ export function addMistake({ fen, goal, userColor, cp, share, theme, topic, trad
 }
 
 /** 隨機挑一題錯題，避開剛做過的；沒有符合的就回傳 undefined。 */
-export function pickMistake(skipFen, fits = () => true) {
-  const list = allMistakes().filter((m) => m.fen !== skipFen && fits(m));
+export function pickMistake(skip, fits = () => true) {
+  const list = allMistakes().filter((m) => !(skip && same(m, skip)) && fits(m));
   return list[Math.floor(Math.random() * list.length)];
 }
 
@@ -114,7 +115,11 @@ export function recordResult(puzzle, ok, { review = false, lucky = false } = {})
 export function recordQuiz(puzzle, ok, { lucky = false } = {}) {
   const old = findMistake(puzzle);
   if (!ok) addMistake(puzzle);
-  else if (old && !lucky) putEntry({ ...old, streak: old.streak + 1 });
+  else if (old && !lucky) {
+    // 記住這次翻成的樣子，下次才會翻成不一樣的；基本將殺可能是另一個局面，就不換
+    const { fen, userColor, trade } = mateKind(old) ? old : puzzle;
+    putEntry({ ...old, fen, userColor, trade, streak: old.streak + 1 });
+  }
   changed();
 }
 

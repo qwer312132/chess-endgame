@@ -9,7 +9,7 @@ import {
   summary, topicWeights, totals, weakWeights,
 } from './progress.js';
 import { connect, disconnect, onSync, syncNow, syncState } from './sync.js';
-import { checkPosition, classify, parseFen, toFen } from './position.js';
+import { checkPosition, classify, disguise, parseFen, toFen } from './position.js';
 
 const $ = (id) => document.getElementById(id);
 const COLOR = { w: '白方', b: '黑方' };
@@ -54,10 +54,9 @@ function prepare(onTry) {
   return p;
 }
 
-// 穿插的錯題也要符合使用者選的條件
+// 穿插的錯題也要符合使用者選的條件；執色不用比，換色就能符合
 const fitsSettings = (m) => (settings.goal === 'any' || m.goal === settings.goal)
   && (['any', 'weak'].includes(settings.theme) || m.theme === settings.theme)
-  && (settings.color === 'any' || m.userColor === settings.color)
   && (!isQuiz(m) || (settings.guess && settings.goal === 'any'));
 const guessFirst = (puzzle) => isQuiz(puzzle) || (settings.guess && settings.goal === 'any' && puzzle.theme !== 'mate');
 
@@ -65,7 +64,7 @@ const guessFirst = (puzzle) => isQuiz(puzzle) || (settings.guess && settings.goa
 function firstPuzzle() {
   const old = pickMistake(undefined, fitsSettings);
   const mateFits = ['any', 'weak', 'mate'].includes(settings.theme) && settings.goal !== 'draw';
-  const puzzle = old && (!mateFits || Math.random() < 0.5) ? puzzleOf(old) : mateFits && pickOpener(settings.color);
+  const puzzle = old && (!mateFits || Math.random() < 0.5) ? disguise(puzzleOf(old), settings.color) : mateFits && pickOpener(settings.color);
   if (!puzzle) return nextPuzzle();
   start(puzzle, { guess: guessFirst(puzzle) });
   prepare(); // 趁使用者在下，先準備第二題
@@ -73,8 +72,8 @@ function firstPuzzle() {
 
 async function nextPuzzle() {
   leaveGame();
-  const old = mistakeTurn() && pickMistake(game?.fen, fitsSettings);
-  if (old) return start(puzzleOf(old), { guess: guessFirst(old) }); // 不告訴使用者這題做過
+  const old = mistakeTurn() && pickMistake(game, fitsSettings);
+  if (old) return start(disguise(puzzleOf(old), settings.color), { guess: guessFirst(old) }); // 不告訴使用者這題做過
   const my = ++ticket;
   game = view = null;
   renderWeak();
@@ -219,11 +218,11 @@ function swapSides(entry) {
 const puzzleOf = ({ fen, goal, userColor, cp, share, theme, topic, trade }) => ({ fen, goal, userColor, cp, share, theme, topic, trade });
 function reviewPuzzle(m, guess = false) {
   leaveGame();
-  start(puzzleOf(m), { review: true, guess: guess || isQuiz(m) });
+  start(disguise(puzzleOf(m)), { review: true, guess: guess || isQuiz(m) });
 }
 function nextReview() {
   leaveGame();
-  const m = pickMistake(game?.fen) ?? pickMistake();
+  const m = pickMistake(game) ?? pickMistake();
   if (m) reviewPuzzle(m, guessFirst(m));
 }
 

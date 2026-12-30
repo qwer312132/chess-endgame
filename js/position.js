@@ -78,3 +78,43 @@ export function classify(board, me) {
   if (/^[bn]$/.test(x) && /^[bn]$/.test(y)) return 'minor';
   return 'mixed';
 }
+
+const other = (c) => (c === 'w' ? 'b' : 'w');
+const swapCase = (s) => s.replace(/[a-z]/gi, (p) => (p < 'a' ? p.toLowerCase() : p.toUpperCase()));
+const flipSquares = (s, mirror, swap) => s.replace(/([a-h])([1-8])/g, (_, f, r) => (mirror ? 'hgfedcba'['abcdefgh'.indexOf(f)] : f) + (swap ? 9 - r : r));
+
+function flipFen(fen, mirror, swap) {
+  const [board, turn, castling, ep, ...clocks] = fen.split(' ');
+  if (castling !== '-') mirror = false; // 還能易位的局面左右翻轉後就不一樣了
+  let rows = board.split('/');
+  if (mirror) rows = rows.map((r) => [...r].reverse().join(''));
+  if (swap) rows = rows.reverse().map(swapCase);
+  const rights = swap ? [...swapCase(castling)].sort().join('') : castling; // 排序後剛好是 KQkq 的順序
+  return [rows.join('/'), swap ? other(turn) : turn, rights, flipSquares(ep, mirror, swap), ...clocks].join(' ');
+}
+
+/** 左右翻轉（mirror）或黑白互換（swap）後，還是同一道題。 */
+export function transform(puzzle, mirror, swap) {
+  const fen = flipFen(puzzle.fen, mirror, swap);
+  const out = { ...puzzle, fen, userColor: swap ? other(puzzle.userColor) : puzzle.userColor };
+  if (puzzle.trade) {
+    const uci = flipSquares(puzzle.trade.uci, mirror, swap);
+    out.trade = { ...puzzle.trade, uci, san: new Chess(fen).move(uci).san };
+  }
+  return out;
+}
+
+/** 隨機翻成和原本不同的樣子；color 指定使用者要執哪一方，'any' 不限。 */
+export function disguise(puzzle, color = 'any') {
+  const ways = [[true, false], [false, true], [true, true]]
+    .filter(([, swap]) => color === 'any' || (swap ? other(puzzle.userColor) : puzzle.userColor) === color)
+    .filter(([mirror, swap]) => flipFen(puzzle.fen, mirror, swap) !== puzzle.fen);
+  return ways.length ? transform(puzzle, ...ways[Math.floor(Math.random() * ways.length)]) : puzzle;
+}
+
+const canonical = new Map();
+/** 翻轉、換色後都相同的代表 FEN，用來認出同一道題。 */
+export function canonicalFen(fen) {
+  if (!canonical.has(fen)) canonical.set(fen, [[false, false], [true, false], [false, true], [true, true]].map((w) => flipFen(fen, ...w)).sort()[0]);
+  return canonical.get(fen);
+}

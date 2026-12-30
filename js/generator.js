@@ -2,6 +2,7 @@
 import { Chess } from '../vendor/chess.js';
 import { TOPICS, placeTopic } from './classics.js';
 import { analyzeMoves, winFloor } from './evaluate.js';
+import { transform } from './position.js';
 import { POOL } from './trade-pool.js';
 
 const VALUE = { P: 1, N: 3, B: 3, R: 5, Q: 9 };
@@ -169,18 +170,6 @@ async function generateClassic({ goal, tolerance, color, mixSides, deadline, top
     return { ...puzzle, share };
   }
   return null;
-}
-
-/** 左右翻轉（mirror）或黑白互換（swap）後，還是同一道兌子題。 */
-export function transform(puzzle, mirror, swap) {
-  const [board, turn] = puzzle.fen.split(' ');
-  const other = (c) => (c === 'w' ? 'b' : 'w');
-  let rows = board.split('/');
-  if (mirror) rows = rows.map((r) => [...r].reverse().join(''));
-  if (swap) rows = rows.reverse().map((r) => r.replace(/[a-z]/gi, (p) => (p < 'a' ? p.toLowerCase() : p.toUpperCase())));
-  const fen = `${rows.join('/')} ${swap ? other(turn) : turn} - - 0 1`;
-  const uci = puzzle.trade.uci.replace(/([a-h])([1-8])/g, (_, f, r) => (mirror ? 'hgfedcba'['abcdefgh'.indexOf(f)] : f) + (swap ? 9 - r : r));
-  return { ...puzzle, fen, userColor: swap ? other(puzzle.userColor) : puzzle.userColor, trade: { ...puzzle.trade, uci, san: new Chess(fen).move(uci).san } };
 }
 
 /** 從題庫抽一題兌子題：先出沒做過的，都做過了就挑最久以前的。 */
