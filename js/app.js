@@ -112,7 +112,7 @@ function start(puzzle, { counted = true, review = false, guess = false, prefix =
   busy = false;
   $('analysis').hidden = true;
   if (guess) {
-    setVerdict('', '你覺得這個局面是？', `${whoStarts()}判斷完再開始下。`);
+    setVerdict('', `${game.chess.turn() === game.userColor ? '你' : '對手'}先走，這個局面是？`, `你執${COLOR[game.userColor]}。判斷完再開始下。`);
     setStatus('');
   } else begin(prefix);
   render();
@@ -668,6 +668,11 @@ function render() {
   const has = !!game;
   $('next').disabled = !has && busy;
   $('retry').disabled = !has || game.guessing || game.asking;
+  $('me').hidden = !has; // 我執哪一方
+  if (has) {
+    $('me').src = `vendor/pieces/${game.userColor}K.svg`;
+    $('me').alt = `你執${COLOR[game.userColor]}`;
+  }
   $('guess').hidden = !game?.guessing;
   $('trade').hidden = !game?.asking || game.guessing;
   const lesson = game?.over && TOPICS[game.topic]; // 下完才公布主題，免得透露答案

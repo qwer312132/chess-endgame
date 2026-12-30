@@ -39,6 +39,8 @@ a, .link { color: var(--accent); }
 
 .side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .verdict { padding: 14px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.me { float: left; width: 52px; height: 52px; margin-right: 12px; padding: 3px; background: var(--dark); border-radius: 6px; }
+.verdict .actions { clear: left; padding-top: 10px; }
 .verdict strong { display: block; font-size: 1.3rem; line-height: 1.35; }
 .verdict span { color: var(--muted); font-size: .9rem; }
 .verdict.win strong { color: var(--good); } .verdict.draw strong { color: var(--draw); } .verdict.loss strong { color: var(--bad); }
